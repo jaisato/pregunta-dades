@@ -7,5 +7,8 @@ from pregunta_dades.entrypoints.cli.main import build_cli
 
 
 def main() -> None:
-    cli = build_cli(lambda: build_container().health_service)
+    cli = build_cli(
+        health_factory=lambda: build_container().health_service,
+        semantic_factory=lambda: build_container().semantic_service,
+    )
     cli()

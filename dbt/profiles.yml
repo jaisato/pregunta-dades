@@ -1,0 +1,8 @@
+pregunta_dades:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('PD_DUCKDB_PATH', '../warehouse/pregunta_dades.duckdb') }}"
+      schema: gold
+      threads: 4

@@ -1,0 +1,28 @@
+cubes:
+  - name: weather_attribution
+    sql: >
+      SELECT * FROM read_parquet('/data/warehouse/gold_parquet/fct_weather_delay_attribution.parquet')
+    dimensions:
+      - name: line_region_key
+        sql: line_region_key
+        type: string
+        primary_key: true
+      - name: line_id
+        sql: line_id
+        type: string
+      - name: region_scope
+        sql: region_scope
+        type: string
+    measures:
+      - name: weather_attributed_delay_min
+        sql: "ROUND(COALESCE(SUM(weather_attributed_delay_minutes), 0.0), 2)"
+        type: number
+      - name: weather_explained_delay_share_pct
+        sql: "ROUND(COALESCE(100.0 * SUM(weather_attributed_delay_minutes) / NULLIF(SUM(total_delay_minutes), 0), 0.0), 2)"
+        type: number
+      - name: max_observed_precip_mm
+        sql: "ROUND(COALESCE(MAX(max_precip_mm), 0.0), 1)"
+        type: number
+      - name: max_observed_wind_gust_kmh
+        sql: "ROUND(COALESCE(MAX(max_wind_gust_kmh), 0.0), 1)"
+        type: number

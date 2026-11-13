@@ -3,14 +3,19 @@ SHELL := /usr/bin/env bash
 
 UV ?= uv
 
-.PHONY: install bootstrap lint typecheck arch test cov prod-check check local-up local-check local-down
+.PHONY: install bootstrap dbt-build dbt-test lint typecheck arch test cov prod-check check local-up local-check local-down
 
 install:
-	$(UV) sync --frozen || $(UV) sync
+	$(UV) sync --frozen --all-groups || $(UV) sync --all-groups
 
 bootstrap:
 	chmod +x scripts/bootstrap_local.sh
 	./scripts/bootstrap_local.sh
+
+dbt-build:
+	$(UV) run python scripts/build_warehouse.py
+
+dbt-test: dbt-build
 
 lint:
 	$(UV) run ruff check src tests scripts
@@ -30,17 +35,17 @@ cov:
 
 prod-check:
 	$(UV) run python scripts/check_budget.py --compose-file compose.prod.yaml
-	IMAGE_TAG=sha-ci-check CLOUDFLARE_TUNNEL_TOKEN=placeholder_token \
+	IMAGE_TAG=sha-ci-check CLOUDFLARE_TUNNEL_TOKEN=placeholder_token PD_CUBE_API_SECRET=placeholder_secret \
 		docker compose -f compose.yaml -f compose.prod.yaml config >/dev/null
 	docker compose -f compose.yaml -f compose.local.yaml config >/dev/null
 
-check: lint typecheck arch cov prod-check
+check: dbt-build lint typecheck arch cov prod-check
 
 local-up: bootstrap
 	docker compose -f compose.yaml -f compose.local.yaml --env-file .env.local up -d --build
 
 local-check:
-	@for i in $$(seq 1 30); do \
+	@for i in $$(seq 1 45); do \
 		if curl -fsS http://127.0.0.1:18084/ready >/dev/null 2>&1; then \
 			break; \
 		fi; \

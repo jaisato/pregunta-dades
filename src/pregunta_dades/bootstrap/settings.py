@@ -25,7 +25,10 @@ class Settings(BaseSettings):
     public_base_url: str = "http://127.0.0.1:18084"
     default_locale: Locale = Locale.CA
     duckdb_path: Path = Field(default=Path("warehouse/pregunta_dades.duckdb"))
+    semantic_catalog_path: Path = Field(default=Path("semantic/catalog_i18n.yaml"))
+    semantic_backend: Literal["duckdb", "cube"] = "duckdb"
     cube_api_url: str = "http://cube:4000/cubejs-api/v1"
+    cube_api_secret: str = ""
     mcp_public_url: str = "http://127.0.0.1:18084/mcp"
     llm_provider: Literal["deterministic-stub", "inferagate", "gemini", "alia-40b", "ollama"] = (
         "deterministic-stub"

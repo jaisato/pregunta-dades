@@ -1,0 +1,13 @@
+stop_id,stop_name,municipality,comarca,region_scope,weather_station_id
+71801,Barcelona-Sants,Barcelona,Barcelonès,barcelona_amb,0200E
+78805,Barcelona-Plaça de Catalunya,Barcelona,Barcelonès,barcelona_amb,0200E
+79100,Mataró,Mataró,Maresme,barcelona_amb,0252D
+79009,Granollers Centre,Granollers,Vallès Oriental,barcelona_amb,0252D
+77105,Vic,Vic,Osona,barcelona_amb,0252D
+78705,Sabadell Nord,Sabadell,Vallès Occidental,barcelona_amb,0200E
+72400,Aeroport,El Prat de Llobregat,Baix Llobregat,barcelona_amb,0076
+79300,Girona,Girona,Gironès,girona,0367
+79309,Figueres,Figueres,Alt Empordà,girona,0367
+71600,Tarragona,Tarragona,Tarragonès,tarragona,0076
+71500,Reus,Reus,Baix Camp,tarragona,0076
+78400,Lleida-Pirineus,Lleida,Segrià,lleida,9771C

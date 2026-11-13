@@ -21,16 +21,16 @@ _PAGE_TITLE = LocalizedText(
 
 _PAGE_SUBTITLE = LocalizedText(
     ca=(
-        "Fonamentació Fase 0 activa: arquitectura hexagonal, DuckDB read-only, "
-        "seguretat RLS/CLS i desplegament Docker multi-entorn."
+        "Fase 1 activa: Capa Semàntica governada (dbt-duckdb Gold + Cube Core), "
+        "25 mètriques bilingües amb seguretat RLS/CLS i llinatge complet."
     ),
     es=(
-        "Fundación Fase 0 activa: arquitectura hexagonal, DuckDB read-only, "
-        "seguridad RLS/CLS y despliegue Docker multi-entorno."
+        "Fase 1 activa: Capa Semántica gobernada (dbt-duckdb Gold + Cube Core), "
+        "25 métricas bilingües con seguridad RLS/CLS y linaje completo."
     ),
     en=(
-        "Phase 0 Foundation active: hexagonal architecture, read-only DuckDB, "
-        "RLS/CLS governance, and multi-environment Docker deployment."
+        "Phase 1 active: Governed Semantic Layer (dbt-duckdb Gold + Cube Core), "
+        "25 trilingual metrics with RLS/CLS enforcement and end-to-end lineage."
     ),
 )
 

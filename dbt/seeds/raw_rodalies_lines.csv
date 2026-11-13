@@ -1,0 +1,11 @@
+line_id,gtfs_route_id,line_name,route_color_hex,primary_region_scope
+R1,51TR1,L'Hospitalet de Llobregat - Maçanet-Massanes (per Mataró),#7DBCEC,barcelona_amb
+R2,51TR2,Castelldefels - Granollers Centre,#26A741,barcelona_amb
+R2N,51TR2N,Aeroport - Maçanet-Massanes (per Granollers Centre),#A2D033,barcelona_amb
+R3,51TR3,L'Hospitalet de Llobregat - Puigcerdà (per Vic),#EB4227,barcelona_amb
+R4,51TR4,Sant Vicenç de Calders - Manresa (per Vilafranca),#F7A30D,barcelona_amb
+R11,51TR11,Barcelona-Sants - Portbou (per Girona i Figueres),#0065AD,girona
+RG1,51TRG1,L'Hospitalet de Llobregat - Figueres/Portbou (per Mataró i Girona),#0072CE,girona
+R15,51TR15,Barcelona-Estació de França - Riba-roja d'Ebre (per Tarragona i Reus),#9B7F5C,tarragona
+R16,51TR16,Barcelona-Estació de França - Tortosa/Ulldecona (per Tarragona),#B52B46,tarragona
+RL3,51TRL3,Cervera - Lleida-Pirineus,#5C8E3E,lleida

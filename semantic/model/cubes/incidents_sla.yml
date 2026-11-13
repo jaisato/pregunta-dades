@@ -1,0 +1,43 @@
+cubes:
+  - name: incidents_sla
+    sql: >
+      SELECT * FROM read_parquet('/data/warehouse/gold_parquet/fct_incident_detection_sla.parquet')
+    dimensions:
+      - name: alert_id
+        sql: alert_id
+        type: string
+        primary_key: true
+      - name: provider
+        sql: provider
+        type: string
+      - name: line_id
+        sql: line_id
+        type: string
+      - name: region_scope
+        sql: region_scope
+        type: string
+      - name: cause
+        sql: cause
+        type: string
+      - name: severity
+        sql: severity
+        type: string
+      - name: service_date
+        sql: CAST(service_date AS TIMESTAMP)
+        type: time
+    measures:
+      - name: incidents_total_count
+        sql: "COUNT(*)"
+        type: number
+      - name: severe_incidents_count
+        sql: "COALESCE(SUM(CASE WHEN is_severe_incident THEN 1 ELSE 0 END), 0)"
+        type: number
+      - name: within_5min_detection_sla_pct
+        sql: "ROUND(COALESCE(100.0 * SUM(CASE WHEN within_5min_detection_sla THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 100.0), 2)"
+        type: number
+      - name: avg_incident_detection_latency_min
+        sql: "ROUND(COALESCE(AVG(detection_latency_minutes), 0.0), 2)"
+        type: number
+      - name: avg_incident_duration_min
+        sql: "ROUND(COALESCE(AVG(incident_duration_minutes), 0.0), 2)"
+        type: number

@@ -1,0 +1,61 @@
+cubes:
+  - name: stop_punctuality
+    sql: >
+      SELECT * FROM read_parquet('/data/warehouse/gold_parquet/fct_stop_punctuality.parquet')
+    dimensions:
+      - name: event_id
+        sql: event_id
+        type: string
+        primary_key: true
+      - name: line_id
+        sql: line_id
+        type: string
+      - name: stop_id
+        sql: stop_id
+        type: string
+      - name: stop_name
+        sql: stop_name
+        type: string
+      - name: municipality
+        sql: municipality
+        type: string
+      - name: comarca
+        sql: comarca
+        type: string
+      - name: region_scope
+        sql: region_scope
+        type: string
+      - name: delay_bucket
+        sql: delay_bucket
+        type: string
+      - name: time_band
+        sql: time_band
+        type: string
+      - name: service_date
+        sql: CAST(service_date AS TIMESTAMP)
+        type: time
+    measures:
+      - name: punctuality_rate_pct
+        sql: "ROUND(100.0 * SUM(CASE WHEN is_on_time THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 2)"
+        type: number
+      - name: avg_arrival_delay_min
+        sql: "ROUND(AVG(delay_minutes), 2)"
+        type: number
+      - name: p95_arrival_delay_sec
+        sql: "ROUND(QUANTILE_CONT(arrival_delay_seconds, 0.95), 1)"
+        type: number
+      - name: on_time_arrivals_count
+        sql: "SUM(CASE WHEN is_on_time THEN 1 ELSE 0 END)"
+        type: number
+      - name: severe_delay_arrivals_count
+        sql: "SUM(CASE WHEN is_severe_delay THEN 1 ELSE 0 END)"
+        type: number
+      - name: disrupted_trips_rate_pct
+        sql: "ROUND(100.0 * SUM(CASE WHEN is_disrupted THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 2)"
+        type: number
+      - name: morning_peak_delay_avg_min
+        sql: "ROUND(COALESCE(AVG(CASE WHEN time_band = 'MORNING_PEAK' THEN delay_minutes END), 0.0), 2)"
+        type: number
+      - name: adverse_weather_punctuality_pct
+        sql: "ROUND(COALESCE(100.0 * SUM(CASE WHEN is_adverse_weather AND is_on_time THEN 1 ELSE 0 END) / NULLIF(SUM(CASE WHEN is_adverse_weather THEN 1 ELSE 0 END), 0), 100.0), 2)"
+        type: number

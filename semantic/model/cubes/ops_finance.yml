@@ -1,0 +1,28 @@
+cubes:
+  - name: ops_finance
+    sql: >
+      SELECT * FROM read_parquet('/data/warehouse/gold_parquet/fct_ops_finance_exposure.parquet')
+    dimensions:
+      - name: exposure_id
+        sql: exposure_id
+        type: string
+        primary_key: true
+      - name: line_id
+        sql: line_id
+        type: string
+      - name: region_scope
+        sql: region_scope
+        type: string
+      - name: service_date
+        sql: CAST(service_date AS TIMESTAMP)
+        type: time
+    measures:
+      - name: estimated_delay_compensation_eur
+        sql: "ROUND(COALESCE(SUM(delay_compensation_eur), 0.0), 2)"
+        type: number
+      - name: bus_replacement_cost_eur
+        sql: "ROUND(COALESCE(SUM(bus_replacement_cost_eur), 0.0), 2)"
+        type: number
+      - name: sla_penalty_exposure_eur
+        sql: "ROUND(COALESCE(SUM(sla_penalty_eur), 0.0), 2)"
+        type: number

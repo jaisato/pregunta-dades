@@ -1,0 +1,25 @@
+cubes:
+  - name: territorial_mobility
+    sql: >
+      SELECT * FROM read_parquet('/data/warehouse/gold_parquet/fct_territorial_mobility_idescat_ine.parquet')
+    dimensions:
+      - name: comarca
+        sql: comarca
+        type: string
+        primary_key: true
+      - name: region_scope
+        sql: region_scope
+        type: string
+    measures:
+      - name: served_population_total
+        sql: "COALESCE(SUM(population_2026), 0)"
+        type: number
+      - name: weighted_comarca_income_eur
+        sql: "ROUND(COALESCE(SUM(rfdb_per_capita_eur * population_2026) / NULLIF(SUM(population_2026), 0), 0.0), 2)"
+        type: number
+      - name: delay_minutes_per_10k_inhabitants
+        sql: "ROUND(COALESCE(10000.0 * SUM(accumulated_delay_minutes) / NULLIF(SUM(population_2026), 0), 0.0), 4)"
+        type: number
+      - name: ine_ridership_index_avg
+        sql: "ROUND(COALESCE(AVG(ine_ridership_index), 0.0), 2)"
+        type: number

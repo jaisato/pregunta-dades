@@ -23,7 +23,10 @@ class ReadinessProbe(Protocol):
 
 
 class SemanticLayerPort(Protocol):
-    """Port for querying governed metrics with RLS/CLS enforcement (implemented in Phase 1)."""
+    """Port for querying governed metrics with RLS/CLS enforcement."""
+
+    @property
+    def catalog_version(self) -> str: ...
 
     async def list_metrics(
         self,
@@ -39,9 +42,21 @@ class SemanticLayerPort(Protocol):
         *,
         metrics: tuple[str, ...],
         dimensions: tuple[str, ...] = (),
-        filters: dict[str, Any] | None = None,
+        granularity: str | None = None,
+        filters: dict[str, str | list[str]] | None = None,
+        order_by: str | None = None,
+        order_desc: bool = True,
         limit: int = 100,
     ) -> dict[str, Any]: ...
+
+    async def preview_dimension_values(
+        self,
+        principal: SecurityPrincipal,
+        dimension_name: str,
+        *,
+        search: str | None = None,
+        limit: int = 25,
+    ) -> tuple[str, ...]: ...
 
 
 class LineagePort(Protocol):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pregunta_dades.domain.errors import (
     DomainError,
+    InvalidMetricQueryError,
     MetricNotFoundError,
     MetricValueOutOfBoundsError,
     UnauthorizedMetricAccessError,
@@ -28,6 +29,7 @@ __all__ = [
     "ComponentHealth",
     "DomainError",
     "GovernanceBadge",
+    "InvalidMetricQueryError",
     "LineageGraph",
     "LineageNode",
     "Locale",

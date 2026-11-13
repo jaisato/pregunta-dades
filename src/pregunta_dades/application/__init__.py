@@ -1,7 +1,5 @@
 """Application layer exports."""
 
-from __future__ import annotations
-
 from pregunta_dades.application.health import SystemHealthService
 from pregunta_dades.application.ports import (
     LineagePort,
@@ -9,11 +7,19 @@ from pregunta_dades.application.ports import (
     SandboxSqlPort,
     SemanticLayerPort,
 )
+from pregunta_dades.application.semantic import (
+    BUILT_IN_ROLES,
+    SemanticQueryService,
+    resolve_role_principal,
+)
 
 __all__ = [
+    "BUILT_IN_ROLES",
     "LineagePort",
     "ReadinessProbe",
     "SandboxSqlPort",
     "SemanticLayerPort",
+    "SemanticQueryService",
     "SystemHealthService",
+    "resolve_role_principal",
 ]

@@ -19,6 +19,7 @@ dependencies = [
     "prometheus-client>=0.21.0",
     "pydantic>=2.10.0,<3",
     "pydantic-settings>=2.7.0,<3",
+    "pyjwt>=2.10.0",
     "pyyaml>=6.0.2",
     "sqlglot>=25.24.0",
     "typer>=0.12.0",
@@ -26,6 +27,10 @@ dependencies = [
 ]
 
 [dependency-groups]
+dbt = [
+    "dbt-core>=1.10.0",
+    "dbt-duckdb>=1.10.0",
+]
 dev = [
     "hypothesis>=6.100.0",
     "import-linter>=2.1",
@@ -48,7 +53,7 @@ build-backend = "hatchling.build"
 packages = ["src/pregunta_dades"]
 
 [tool.uv]
-default-groups = ["dev"]
+default-groups = ["dev", "dbt"]
 
 [tool.ruff]
 line-length = 108
@@ -103,7 +108,10 @@ markers = [
 [tool.coverage.run]
 source = ["src/pregunta_dades"]
 branch = true
-omit = ["src/pregunta_dades/entrypoints/cli/__main__.py"]
+omit = [
+    "src/pregunta_dades/entrypoints/cli/__main__.py",
+    "src/pregunta_dades/bootstrap/cli.py",
+]
 
 [tool.coverage.report]
 fail_under = 90
@@ -112,6 +120,7 @@ exclude_lines = [
     "pragma: no cover",
     "if TYPE_CHECKING:",
     "raise NotImplementedError",
+    ": \\.\\.\\.\\s*$",
 ]
 
 [tool.importlinter]

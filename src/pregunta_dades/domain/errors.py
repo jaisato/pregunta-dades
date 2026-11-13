@@ -57,3 +57,10 @@ class MetricValueOutOfBoundsError(DomainError):
         )
         self.metric_name = metric_name
         self.value = value
+
+
+class InvalidMetricQueryError(DomainError):
+    """Raised when dimensions, granularities, or filters violate semantic catalog rules."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(code="invalid_metric_query", message=message)

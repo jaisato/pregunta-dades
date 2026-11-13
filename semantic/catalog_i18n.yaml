@@ -1,0 +1,645 @@
+version: "1.0.0"
+
+dimensions:
+  line_id:
+    description:
+      ca: "Codi canònic de línia de Rodalies o Regionals (R1..RL3)."
+      es: "Código canónico de línea de Rodalies o Regionales (R1..RL3)."
+      en: "Canonical Catalan commuter or regional rail line code (R1..RL3)."
+    source_table: "dim_rodalies_lines"
+    column: "line_id"
+  stop_name:
+    description:
+      ca: "Nom normalitzat de l'estació ferroviària ADIF."
+      es: "Nombre normalizado de la estación ferroviaria ADIF."
+      en: "Normalized ADIF railway station name."
+    source_table: "dim_rodalies_stations"
+    column: "stop_name"
+  municipality:
+    description:
+      ca: "Municipi català de l'estació."
+      es: "Municipio catalán de la estación."
+      en: "Catalan municipality of the station."
+    source_table: "dim_rodalies_stations"
+    column: "municipality"
+  comarca:
+    description:
+      ca: "Comarca catalana segons la divisió oficial d'Idescat."
+      es: "Comarca catalana según la división oficial de Idescat."
+      en: "Official Catalan comarca according to Idescat."
+    source_table: "fct_territorial_mobility_idescat_ine"
+    column: "comarca"
+  region_scope:
+    description:
+      ca: "Àmbit territorial RLS (barcelona_amb, girona, tarragona, lleida)."
+      es: "Ámbito territorial RLS (barcelona_amb, girona, tarragona, lleida)."
+      en: "Territorial RLS scope (barcelona_amb, girona, tarragona, lleida)."
+    source_table: "dim_rodalies_stations"
+    column: "region_scope"
+  time_band:
+    description:
+      ca: "Franja horària operativa (MORNING_PEAK, MIDDAY, EVENING_PEAK, OFF_PEAK)."
+      es: "Franja horaria operativa (MORNING_PEAK, MIDDAY, EVENING_PEAK, OFF_PEAK)."
+      en: "Commuter demand time band (MORNING_PEAK, MIDDAY, EVENING_PEAK, OFF_PEAK)."
+    source_table: "fct_stop_punctuality"
+    column: "time_band"
+  delay_bucket:
+    description:
+      ca: " tram de puntualitat (ON_TIME, MINOR_DELAY, MAJOR_DELAY, SEVERE_INCIDENT)."
+      es: "Tramo de puntualidad (ON_TIME, MINOR_DELAY, MAJOR_DELAY, SEVERE_INCIDENT)."
+      en: "Operational punctuality bucket (ON_TIME, MINOR_DELAY, MAJOR_DELAY, SEVERE_INCIDENT)."
+    source_table: "fct_stop_punctuality"
+    column: "delay_bucket"
+  provider:
+    description:
+      ca: "Operador emissor de l'avís d'incidència (RENFE_RODALIES, TMB_ITRANSIT)."
+      es: "Operador emisor del aviso de incidencia (RENFE_RODALIES, TMB_ITRANSIT)."
+      en: "Transit alert source provider (RENFE_RODALIES, TMB_ITRANSIT)."
+    source_table: "fct_incident_detection_sla"
+    column: "provider"
+  severity:
+    description:
+      ca: "Nivell de gravetat de la incidència (INFO, WARNING, SEVERE)."
+      es: "Nivel de gravedad de la incidencia (INFO, WARNING, SEVERE)."
+      en: "Standardized incident severity level (INFO, WARNING, SEVERE)."
+    source_table: "fct_incident_detection_sla"
+    column: "severity"
+  cause:
+    description:
+      ca: "Causa operativa principal (WEATHER, INFRASTRUCTURE, ROLLING_STOCK, EXTERNAL)."
+      es: "Causa operativa principal (WEATHER, INFRASTRUCTURE, ROLLING_STOCK, EXTERNAL)."
+      en: "Primary operational cause (WEATHER, INFRASTRUCTURE, ROLLING_STOCK, EXTERNAL)."
+    source_table: "fct_incident_detection_sla"
+    column: "cause"
+
+metrics:
+  # --- Domain 1: Punctuality (7 metrics) ---
+  - name: punctuality_rate_pct
+    domain: punctuality
+    cube: stop_punctuality
+    cube_measure: stop_punctuality.punctuality_rate_pct
+    dbt_model: fct_stop_punctuality
+    sql_expr: "ROUND(COALESCE(100.0 * SUM(CASE WHEN is_on_time THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 0.0), 2)"
+    unit: "pct"
+    min_value: 0.0
+    max_value: 100.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "stop_name", "municipality", "comarca", "region_scope", "time_band"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["puntualitat", "puntualidad", "on-time rate", "percentatge en hora", "tasa de puntualidad"]
+    title:
+      ca: "Taxa de puntualitat (%)"
+      es: "Tasa de puntualidad (%)"
+      en: "Punctuality rate (%)"
+    description:
+      ca: "Percentatge d'arribades a estació amb un retard igual o inferior a 180 segons i sense cancel·lació."
+      es: "Porcentaje de llegadas a estación con un retraso igual o inferior a 180 segundos y sin cancelación."
+      en: "Percentage of non-canceled station arrivals within the 180-second on-time threshold."
+
+  - name: avg_arrival_delay_min
+    domain: punctuality
+    cube: stop_punctuality
+    cube_measure: stop_punctuality.avg_arrival_delay_min
+    dbt_model: fct_stop_punctuality
+    sql_expr: "ROUND(COALESCE(AVG(delay_minutes), 0.0), 2)"
+    unit: "minutes"
+    min_value: 0.0
+    max_value: 300.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "stop_name", "municipality", "comarca", "region_scope", "time_band", "delay_bucket"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["retard mitjà", "retraso medio", "demora media", "average delay", "minuts de retard"]
+    title:
+      ca: "Retard mitjà d'arribada (min)"
+      es: "Retraso medio de llegada (min)"
+      en: "Average arrival delay (min)"
+    description:
+      ca: "Mitjana aritmètica de minuts de retard en les arribades observades."
+      es: "Media aritmética de minutos de retraso en las llegadas observadas."
+      en: "Arithmetic mean arrival delay in minutes across observed stop events."
+
+  - name: p95_arrival_delay_sec
+    domain: punctuality
+    cube: stop_punctuality
+    cube_measure: stop_punctuality.p95_arrival_delay_sec
+    dbt_model: fct_stop_punctuality
+    sql_expr: "ROUND(COALESCE(QUANTILE_CONT(arrival_delay_seconds, 0.95), 0.0), 1)"
+    unit: "seconds"
+    min_value: 0.0
+    max_value: 18000.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "stop_name", "comarca", "region_scope", "time_band"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["p95 retard", "percentil 95 retraso", "p95 delay", "cua de retard"]
+    title:
+      ca: "Percentil 95 de retard d'arribada (s)"
+      es: "Percentil 95 de retraso de llegada (s)"
+      en: "95th percentile arrival delay (s)"
+    description:
+      ca: "Percentil 95 continu del retard d'arribada en segons per capturar episodis extrems."
+      es: "Percentil 95 continuo del retraso de llegada en segundos para capturar episodios extremos."
+      en: "Continuous 95th percentile of arrival delay in seconds."
+
+  - name: on_time_arrivals_count
+    domain: punctuality
+    cube: stop_punctuality
+    cube_measure: stop_punctuality.on_time_arrivals_count
+    dbt_model: fct_stop_punctuality
+    sql_expr: "COALESCE(SUM(CASE WHEN is_on_time THEN 1 ELSE 0 END), 0)"
+    unit: "events"
+    min_value: 0.0
+    max_value: 10000000.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "stop_name", "comarca", "region_scope", "time_band"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["trens en hora", "llegadas puntuales", "arribades puntuals", "on-time count"]
+    title:
+      ca: "Arribades puntuals (recompte)"
+      es: "Llegadas puntuales (recuento)"
+      en: "On-time arrivals count"
+    description:
+      ca: "Nombre total d'aturades registrades dins del llindar de puntualitat (<= 180 s)."
+      es: "Número total de paradas registradas dentro del umbral de puntualidad (<= 180 s)."
+      en: "Total number of stop events recorded within the <= 180s on-time threshold."
+
+  - name: severe_delay_arrivals_count
+    domain: punctuality
+    cube: stop_punctuality
+    cube_measure: stop_punctuality.severe_delay_arrivals_count
+    dbt_model: fct_stop_punctuality
+    sql_expr: "COALESCE(SUM(CASE WHEN is_severe_delay THEN 1 ELSE 0 END), 0)"
+    unit: "events"
+    min_value: 0.0
+    max_value: 10000000.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "stop_name", "comarca", "region_scope", "time_band"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["retards greus", "retrasos graves", "severe delays", "devolucio xpress events"]
+    title:
+      ca: "Arribades amb retard greu >= 15 min (recompte)"
+      es: "Llegadas con retraso grave >= 15 min (recuento)"
+      en: "Severe delay arrivals >= 15 min count"
+    description:
+      ca: "Nombre d'arribades amb retard >= 900 segons (15 min) o circulació cancel·lada."
+      es: "Número de llegadas con retraso >= 900 segundos (15 min) o circulación cancelada."
+      en: "Count of stop arrivals delayed >= 900 seconds (15 min) or canceled."
+
+  - name: disrupted_trips_rate_pct
+    domain: punctuality
+    cube: stop_punctuality
+    cube_measure: stop_punctuality.disrupted_trips_rate_pct
+    dbt_model: fct_stop_punctuality
+    sql_expr: "ROUND(COALESCE(100.0 * SUM(CASE WHEN is_disrupted THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 0.0), 2)"
+    unit: "pct"
+    min_value: 0.0
+    max_value: 100.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "stop_name", "comarca", "region_scope", "time_band"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["cancel·lacions", "cancelaciones", "tasa de supresiones", "cancellation rate"]
+    title:
+      ca: "Taxa de circulacions suprimides (%)"
+      es: "Tasa de circulaciones suprimidas (%)"
+      en: "Canceled or disrupted trips rate (%)"
+    description:
+      ca: "Percentatge d'esdeveniments d'aturada amb relació d'horari CANCELED."
+      es: "Porcentaje de eventos de parada con relación de horario CANCELED."
+      en: "Percentage of stop events marked with schedule relationship CANCELED."
+
+  - name: morning_peak_delay_avg_min
+    domain: punctuality
+    cube: stop_punctuality
+    cube_measure: stop_punctuality.morning_peak_delay_avg_min
+    dbt_model: fct_stop_punctuality
+    sql_expr: "ROUND(COALESCE(AVG(CASE WHEN time_band = 'MORNING_PEAK' THEN delay_minutes END), 0.0), 2)"
+    unit: "minutes"
+    min_value: 0.0
+    max_value: 300.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "stop_name", "comarca", "region_scope"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["hora punta matí", "hora punta mañana", "morning rush delay", "retard matinal"]
+    title:
+      ca: "Retard mitjà en hora punta del matí (min)"
+      es: "Retraso medio en hora punta de mañana (min)"
+      en: "Morning peak average delay (min)"
+    description:
+      ca: "Retard mitjà en minuts durant la franja punta matinal (06:00–09:59)."
+      es: "Retraso medio en minutos durante la franja punta matinal (06:00–09:59)."
+      en: "Mean arrival delay in minutes during the morning peak window (06:00–09:59)."
+
+  # --- Domain 2: Weather Impact AEMET (5 metrics) ---
+  - name: weather_attributed_delay_min
+    domain: weather_impact
+    cube: weather_attribution
+    cube_measure: weather_attribution.weather_attributed_delay_min
+    dbt_model: fct_weather_delay_attribution
+    sql_expr: "ROUND(COALESCE(SUM(weather_attributed_delay_minutes), 0.0), 2)"
+    unit: "minutes"
+    min_value: 0.0
+    max_value: 500000.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "region_scope"]
+    allowed_granularities: []
+    synonyms: ["retard per pluja", "retraso por lluvia", "atribució meteorològica", "weather delay minutes"]
+    title:
+      ca: "Minuts de retard atribuïbles a meteorologia adversa"
+      es: "Minutos de retraso atribuibles a meteorología adversa"
+      en: "Weather-attributed excess delay (min)"
+    description:
+      ca: "Excés de minuts de retard per sobre de la línia base en calma durant episodis de pluja intensa o vent (AEMET)."
+      es: "Exceso de minutos de retraso sobre la línea base en calma durante episodios de lluvia intensa o viento (AEMET)."
+      en: "Excess delay minutes above calm-weather baseline during heavy rain or strong gusts (AEMET)."
+
+  - name: weather_explained_delay_share_pct
+    domain: weather_impact
+    cube: weather_attribution
+    cube_measure: weather_attribution.weather_explained_delay_share_pct
+    dbt_model: fct_weather_delay_attribution
+    sql_expr: "ROUND(COALESCE(100.0 * SUM(weather_attributed_delay_minutes) / NULLIF(SUM(total_delay_minutes), 0), 0.0), 2)"
+    unit: "pct"
+    min_value: 0.0
+    max_value: 100.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "region_scope"]
+    allowed_granularities: []
+    synonyms: ["percentatge explicat pel clima", "porcentaje explicado por meteorología", "weather share"]
+    title:
+      ca: "Quota de retard explicada per la meteorologia (%)"
+      es: "Cuota de retraso explicada por la meteorología (%)"
+      en: "Share of delay explained by weather (%)"
+    description:
+      ca: "Percentatge dels minuts totals de retard explicats per condicions meteorològiques adverses."
+      es: "Porcentaje de los minutos totales de retraso explicados por condiciones meteorológicas adversas."
+      en: "Percentage of total delay minutes attributable to adverse meteorological conditions."
+
+  - name: adverse_weather_punctuality_pct
+    domain: weather_impact
+    cube: stop_punctuality
+    cube_measure: stop_punctuality.adverse_weather_punctuality_pct
+    dbt_model: fct_stop_punctuality
+    sql_expr: "ROUND(COALESCE(100.0 * SUM(CASE WHEN is_adverse_weather AND is_on_time THEN 1 ELSE 0 END) / NULLIF(SUM(CASE WHEN is_adverse_weather THEN 1 ELSE 0 END), 0), 100.0), 2)"
+    unit: "pct"
+    min_value: 0.0
+    max_value: 100.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "stop_name", "comarca", "region_scope", "time_band"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["puntualitat amb pluja", "puntualidad con tormenta", "storm punctuality"]
+    title:
+      ca: "Puntualitat sota meteorologia adversa (%)"
+      es: "Puntualidad bajo meteorología adversa (%)"
+      en: "Punctuality under adverse weather (%)"
+    description:
+      ca: "Taxa de puntualitat restringida a les hores amb precipitació >= 10 mm o ratxes >= 55 km/h."
+      es: "Tasa de puntualidad restringida a las horas con precipitación >= 10 mm o rachas >= 55 km/h."
+      en: "On-time arrival percentage during hours with precipitation >= 10 mm or wind gusts >= 55 km/h."
+
+  - name: max_observed_precip_mm
+    domain: weather_impact
+    cube: weather_attribution
+    cube_measure: weather_attribution.max_observed_precip_mm
+    dbt_model: fct_weather_delay_attribution
+    sql_expr: "ROUND(COALESCE(MAX(max_precip_mm), 0.0), 1)"
+    unit: "mm"
+    min_value: 0.0
+    max_value: 500.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "region_scope"]
+    allowed_granularities: []
+    synonyms: ["precipitació màxima", "lluvia máxima", "max rain mm"]
+    title:
+      ca: "Precipitació horària màxima (mm)"
+      es: "Precipitación horaria máxima (mm)"
+      en: "Maximum hourly precipitation (mm)"
+    description:
+      ca: "Precipitació màxima horària en mil·límetres registrada per AEMET al corredor ferroviari."
+      es: "Precipitación máxima horaria en milímetros registrada por AEMET en el corredor ferroviario."
+      en: "Peak hourly rainfall in millimeters recorded by AEMET stations along the rail corridor."
+
+  - name: max_observed_wind_gust_kmh
+    domain: weather_impact
+    cube: weather_attribution
+    cube_measure: weather_attribution.max_observed_wind_gust_kmh
+    dbt_model: fct_weather_delay_attribution
+    sql_expr: "ROUND(COALESCE(MAX(max_wind_gust_kmh), 0.0), 1)"
+    unit: "km/h"
+    min_value: 0.0
+    max_value: 300.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "region_scope"]
+    allowed_granularities: []
+    synonyms: ["ratxa màxima de vent", "racha máxima de viento", "max wind gust"]
+    title:
+      ca: "Ratxa màxima de vent (km/h)"
+      es: "Racha máxima de viento (km/h)"
+      en: "Maximum wind gust (km/h)"
+    description:
+      ca: "Velocitat màxima de ratxa de vent (km/h) mesurada per AEMET a les estacions del corredor."
+      es: "Velocidad máxima de racha de viento (km/h) medida por AEMET en las estaciones del corredor."
+      en: "Peak wind gust speed (km/h) recorded by AEMET across corridor weather stations."
+
+  # --- Domain 3: Incidents & SLA (5 metrics) ---
+  - name: incidents_total_count
+    domain: incidents_sla
+    cube: incidents_sla
+    cube_measure: incidents_sla.incidents_total_count
+    dbt_model: fct_incident_detection_sla
+    sql_expr: "COUNT(*)"
+    unit: "incidents"
+    min_value: 0.0
+    max_value: 100000.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "provider", "severity", "cause", "region_scope"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["nombre d'incidències", "número de incidencias", "avisos totals", "incident count"]
+    title:
+      ca: "Incidències operatives totals (recompte)"
+      es: "Incidencias operativas totales (recuento)"
+      en: "Total operational incidents count"
+    description:
+      ca: "Recompte d'avisos d'incidència publicats per Renfe Rodalies i TMB iTransit."
+      es: "Recuento de avisos de incidencia publicados por Renfe Rodalies y TMB iTransit."
+      en: "Total count of operational transit alerts published by Renfe Rodalies and TMB iTransit."
+
+  - name: severe_incidents_count
+    domain: incidents_sla
+    cube: incidents_sla
+    cube_measure: incidents_sla.severe_incidents_count
+    dbt_model: fct_incident_detection_sla
+    sql_expr: "COALESCE(SUM(CASE WHEN is_severe_incident THEN 1 ELSE 0 END), 0)"
+    unit: "incidents"
+    min_value: 0.0
+    max_value: 100000.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "provider", "cause", "region_scope"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["incidències greus", "incidencias graves", "severe alerts"]
+    title:
+      ca: "Incidències de gravetat alta (SEVERE)"
+      es: "Incidencias de gravedad alta (SEVERE)"
+      en: "Severe operational incidents count"
+    description:
+      ca: "Nombre d'incidències classificades amb nivell de severitat SEVERE."
+      es: "Número de incidencias clasificadas con nivel de severidad SEVERE."
+      en: "Number of operational incidents classified with SEVERE severity."
+
+  - name: within_5min_detection_sla_pct
+    domain: incidents_sla
+    cube: incidents_sla
+    cube_measure: incidents_sla.within_5min_detection_sla_pct
+    dbt_model: fct_incident_detection_sla
+    sql_expr: "ROUND(COALESCE(100.0 * SUM(CASE WHEN within_5min_detection_sla THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 100.0), 2)"
+    unit: "pct"
+    min_value: 0.0
+    max_value: 100.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "provider", "severity", "cause", "region_scope"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["sla detecció 5 min", "cumplimiento sla alertas", "5-minute detection sla"]
+    title:
+      ca: "Compliment SLA de detecció <= 5 min (%)"
+      es: "Cumplimiento SLA de detección <= 5 min (%)"
+      en: "Within 5-minute detection SLA (%)"
+    description:
+      ca: "Percentatge d'incidències publicades al feed oficial en 300 segons o menys des de l'inici real."
+      es: "Porcentaje de incidencias publicadas en el feed oficial en 300 segundos o menos desde su inicio real."
+      en: "Percentage of alerts published within 300 seconds of active incident onset."
+
+  - name: avg_incident_detection_latency_min
+    domain: incidents_sla
+    cube: incidents_sla
+    cube_measure: incidents_sla.avg_incident_detection_latency_min
+    dbt_model: fct_incident_detection_sla
+    sql_expr: "ROUND(COALESCE(AVG(detection_latency_minutes), 0.0), 2)"
+    unit: "minutes"
+    min_value: 0.0
+    max_value: 1440.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "provider", "severity", "cause", "region_scope"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["temps de detecció", "latencia de publicación", "detection latency"]
+    title:
+      ca: "Latència mitjana de detecció d'incidències (min)"
+      es: "Latencia media de detección de incidencias (min)"
+      en: "Average incident detection latency (min)"
+    description:
+      ca: "Temps mitjà en minuts entre l'inici operatiu d'una incidència i la seva publicació al canal d'avisos."
+      es: "Tiempo medio en minutos entre el inicio operativo de una incidencia y su publicación en el canal de avisos."
+      en: "Mean elapsed minutes between incident start and public alert publication."
+
+  - name: avg_incident_duration_min
+    domain: incidents_sla
+    cube: incidents_sla
+    cube_measure: incidents_sla.avg_incident_duration_min
+    dbt_model: fct_incident_detection_sla
+    sql_expr: "ROUND(COALESCE(AVG(incident_duration_minutes), 0.0), 2)"
+    unit: "minutes"
+    min_value: 0.0
+    max_value: 10080.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["line_id", "provider", "severity", "cause", "region_scope"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["durada mitjana incidències", "duración media incidencias", "mean time to resolve", "mttr"]
+    title:
+      ca: "Durada mitjana de resolució d'incidències (min)"
+      es: "Duración media de resolución de incidencias (min)"
+      en: "Average incident resolution duration (min)"
+    description:
+      ca: "Durada mitjana en minuts des de l'inici fins a la resolució de les incidències registrades."
+      es: "Duración media en minutos desde el inicio hasta la resolución de las incidencias registradas."
+      en: "Mean duration in minutes from incident onset to operational resolution."
+
+  # --- Domain 4: Demographics, Ridership & Intermodality — Idescat / INE / Open Data BCN (5 metrics) ---
+  - name: served_population_total
+    domain: territorial_demographics
+    cube: territorial_mobility
+    cube_measure: territorial_mobility.served_population_total
+    dbt_model: fct_territorial_mobility_idescat_ine
+    sql_expr: "COALESCE(SUM(population_2026), 0)"
+    unit: "inhabitants"
+    min_value: 0.0
+    max_value: 10000000.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["comarca", "region_scope"]
+    allowed_granularities: []
+    synonyms: ["població servida", "población servida", "habitants idescat", "population"]
+    title:
+      ca: "Població total de les comarques servides (Idescat)"
+      es: "Población total de las comarcas servidas (Idescat)"
+      en: "Total served comarca population (Idescat)"
+    description:
+      ca: "Població oficial censada (Idescat) a les comarques catalanes amb cobertura ferroviària a la mostra."
+      es: "Población oficial censada (Idescat) en las comarcas catalanas con cobertura ferroviaria en la muestra."
+      en: "Official Idescat resident population across Catalan comarcas served by stations."
+
+  - name: weighted_comarca_income_eur
+    domain: territorial_demographics
+    cube: territorial_mobility
+    cube_measure: territorial_mobility.weighted_comarca_income_eur
+    dbt_model: fct_territorial_mobility_idescat_ine
+    sql_expr: "ROUND(COALESCE(SUM(rfdb_per_capita_eur * population_2026) / NULLIF(SUM(population_2026), 0), 0.0), 2)"
+    unit: "EUR"
+    min_value: 0.0
+    max_value: 100000.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["comarca", "region_scope"]
+    allowed_granularities: []
+    synonyms: ["renda familiar disponible", "renta per cápita idescat", "rfdb", "household income"]
+    title:
+      ca: "Renda familiar disponible bruta per habitant ponderada (€)"
+      es: "Renta familiar disponible bruta por habitante ponderada (€)"
+      en: "Population-weighted disposable income per capita (€)"
+    description:
+      ca: "RFDB per càpita d'Idescat ponderada per població comarcal."
+      es: "RFDB per cápita de Idescat ponderada por población comarcal."
+      en: "Population-weighted household disposable income per capita from Idescat."
+
+  - name: delay_minutes_per_10k_inhabitants
+    domain: territorial_demographics
+    cube: territorial_mobility
+    cube_measure: territorial_mobility.delay_minutes_per_10k_inhabitants
+    dbt_model: fct_territorial_mobility_idescat_ine
+    sql_expr: "ROUND(COALESCE(10000.0 * SUM(accumulated_delay_minutes) / NULLIF(SUM(population_2026), 0), 0.0), 4)"
+    unit: "min_per_10k_pop"
+    min_value: 0.0
+    max_value: 10000.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["comarca", "region_scope"]
+    allowed_granularities: []
+    synonyms: ["retard per habitant", "retraso por 10000 habitantes", "impacto territorial demoras"]
+    title:
+      ca: "Minuts de retard acumulats per cada 10.000 habitants"
+      es: "Minutos de retraso acumulados por cada 10.000 habitantes"
+      en: "Accumulated delay minutes per 10,000 inhabitants"
+    description:
+      ca: "Ràtio entre els minuts de retard ferroviari observats a la comarca i la seva població Idescat (x 10.000)."
+      es: "Ratio entre los minutos de retraso ferroviario observados en la comarca y su población Idescat (x 10.000)."
+      en: "Observed railway delay minutes normalized per 10,000 comarca residents (Idescat)."
+
+  - name: ine_ridership_index_avg
+    domain: territorial_demographics
+    cube: territorial_mobility
+    cube_measure: territorial_mobility.ine_ridership_index_avg
+    dbt_model: fct_territorial_mobility_idescat_ine
+    sql_expr: "ROUND(COALESCE(AVG(ine_ridership_index), 0.0), 2)"
+    unit: "index_base_100"
+    min_value: 0.0
+    max_value: 300.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["comarca", "region_scope"]
+    allowed_granularities: []
+    synonyms: ["índex viatgers ine", "índice viajeros cercanías ine", "demanda ine"]
+    title:
+      ca: "Índex de demanda de viatgers ferroviaris (INE, base 100)"
+      es: "Índice de demanda de viajeros ferroviarios (INE, base 100)"
+      en: "Commuter rail ridership demand index (INE, base 100)"
+    description:
+      ca: "Índex mensual d'ús de transport ferroviari de rodalia segons l'Estadística de Transport de Viatgers de l'INE."
+      es: "Índice mensual de uso de transporte ferroviario de cercanías según la Estadística de Transporte de Viajeros del INE."
+      en: "Monthly commuter rail passenger demand index from INE's Passenger Transport Statistics."
+
+  - name: intermodal_connectivity_score_avg
+    domain: territorial_demographics
+    cube: station_intermodal
+    cube_measure: station_intermodal.intermodal_connectivity_score_avg
+    dbt_model: fct_station_intermodal_bcn
+    sql_expr: "ROUND(COALESCE(AVG(intermodal_connectivity_score), 0.0), 2)"
+    unit: "score_0_100"
+    min_value: 0.0
+    max_value: 100.0
+    required_scopes: ["metrics:read"]
+    allowed_dimensions: ["stop_name", "municipality", "comarca", "region_scope"]
+    allowed_granularities: []
+    synonyms: ["connectivitat intermodal", "conectividad intermodal", "enllaç metro bicing", "open data bcn"]
+    title:
+      ca: "Índex mitjà de connectivitat intermodal d'estació (0–100)"
+      es: "Índice medio de conectividad intermodal de estación (0–100)"
+      en: "Average station intermodal connectivity score (0–100)"
+    description:
+      ca: "Puntuació sintètica (0–100) d'enllaços amb Metro, FGC/Tram, Bicing i autobús urbà (Open Data BCN)."
+      es: "Puntuación sintética (0–100) de enlaces con Metro, FGC/Tram, Bicing y autobús urbano (Open Data BCN)."
+      en: "Composite 0–100 station score across Metro, FGC/Tram, Bicing, and urban bus transfers (Open Data BCN)."
+
+  # --- Domain 5: Operational Finance Exposure — CLS Protected (3 metrics, requires metrics:finance) ---
+  - name: estimated_delay_compensation_eur
+    domain: ops_finance
+    cube: ops_finance
+    cube_measure: ops_finance.estimated_delay_compensation_eur
+    dbt_model: fct_ops_finance_exposure
+    sql_expr: "ROUND(COALESCE(SUM(delay_compensation_eur), 0.0), 2)"
+    unit: "EUR"
+    min_value: 0.0
+    max_value: 50000000.0
+    required_scopes: ["metrics:read", "metrics:finance"]
+    allowed_dimensions: ["line_id", "region_scope"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["devolució xpress", "indemnizaciones retraso", "compensació econòmica", "refund exposure"]
+    title:
+      ca: "Exposició estimada per Devolució Xpress (€)"
+      es: "Exposición estimada por Devolución Xpress (€)"
+      en: "Estimated delay refund compensation exposure (€)"
+    description:
+      ca: "Import intern restringit (CLS metrics:finance) d'indemnitzacions estimades per retards superiors al llindar."
+      es: "Importe interno restringido (CLS metrics:finance) de indemnizaciones estimadas por retrasos superiores al umbral."
+      en: "CLS-restricted internal estimate of passenger ticket compensation under Devolució Xpress."
+
+  - name: bus_replacement_cost_eur
+    domain: ops_finance
+    cube: ops_finance
+    cube_measure: ops_finance.bus_replacement_cost_eur
+    dbt_model: fct_ops_finance_exposure
+    sql_expr: "ROUND(COALESCE(SUM(bus_replacement_cost_eur), 0.0), 2)"
+    unit: "EUR"
+    min_value: 0.0
+    max_value: 50000000.0
+    required_scopes: ["metrics:read", "metrics:finance"]
+    allowed_dimensions: ["line_id", "region_scope"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["servei alternatiu per carretera", "coste autobuses lanzadera", "bus replacement cost"]
+    title:
+      ca: "Cost de servei alternatiu per carretera (€)"
+      es: "Coste de servicio alternativo por carretera (€)"
+      en: "Bus replacement operational cost (€)"
+    description:
+      ca: "Cost intern restringit (CLS metrics:finance) d'autobusos llançadora activats per talls ferroviaris."
+      es: "Coste interno restringido (CLS metrics:finance) de autobuses lanzadera activados por cortes ferroviarios."
+      en: "CLS-restricted internal cost of emergency replacement bus services during rail disruptions."
+
+  - name: sla_penalty_exposure_eur
+    domain: ops_finance
+    cube: ops_finance
+    cube_measure: ops_finance.sla_penalty_exposure_eur
+    dbt_model: fct_ops_finance_exposure
+    sql_expr: "ROUND(COALESCE(SUM(sla_penalty_eur), 0.0), 2)"
+    unit: "EUR"
+    min_value: 0.0
+    max_value: 50000000.0
+    required_scopes: ["metrics:read", "metrics:finance"]
+    allowed_dimensions: ["line_id", "region_scope"]
+    allowed_granularities: ["day"]
+    time_column: "service_date"
+    synonyms: ["penalitzacions sla", "penalizaciones contractuales", "sla fines"]
+    title:
+      ca: "Exposició a penalitzacions contractuals de SLA (€)"
+      es: "Exposición a penalizaciones contractuales de SLA (€)"
+      en: "Contractual SLA penalty exposure (€)"
+    description:
+      ca: "Import intern restringit (CLS metrics:finance) de penalitzacions potencials per incompliment d'indicadors."
+      es: "Importe interno restringido (CLS metrics:finance) de penalizaciones potenciales por incumplimiento de indicadores."
+      en: "CLS-restricted internal exposure to contractual service-level penalties."

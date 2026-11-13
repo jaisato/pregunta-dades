@@ -1,0 +1,216 @@
+version: 2
+
+models:
+  - name: dim_rodalies_lines
+    description: Governed dimension of Catalan commuter & regional rail lines (Renfe GTFS CC BY 4.0).
+    meta:
+      source_agency: "Renfe Operadora / Rodalies de Catalunya"
+      license: "CC BY 4.0"
+    columns:
+      - name: line_id
+        data_tests: [unique, not_null]
+      - name: gtfs_route_id
+        data_tests: [unique, not_null]
+      - name: line_name
+        data_tests: [not_null]
+      - name: region_scope
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["barcelona_amb", "girona", "tarragona", "lleida"]
+
+  - name: dim_rodalies_stations
+    description: Governed station dimension enriched with AEMET zone and Catalan territorial scope.
+    meta:
+      source_agency: "ADIF / Renfe / Open Data BCN"
+      license: "CC BY 4.0"
+    columns:
+      - name: stop_id
+        data_tests: [unique, not_null]
+      - name: stop_name
+        data_tests: [not_null]
+      - name: comarca
+        data_tests: [not_null]
+      - name: region_scope
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["barcelona_amb", "girona", "tarragona", "lleida"]
+      - name: weather_station_id
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["0076", "0200E", "0252D", "0367", "9771C"]
+
+  - name: fct_stop_punctuality
+    description: Atomic stop arrival facts joined with AEMET hourly corridor meteorology.
+    meta:
+      source_agency: "Renfe GTFS-RT + AEMET OpenData"
+      license: "CC BY 4.0 / Reutilización AEMET con cita"
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: line_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_rodalies_lines')
+                field: line_id
+      - name: stop_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_rodalies_stations')
+                field: stop_id
+      - name: region_scope
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["barcelona_amb", "girona", "tarragona", "lleida"]
+      - name: delay_bucket
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["ON_TIME", "MINOR_DELAY", "MAJOR_DELAY", "SEVERE_INCIDENT"]
+      - name: time_band
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["MORNING_PEAK", "MIDDAY", "EVENING_PEAK", "OFF_PEAK"]
+
+  - name: fct_line_hourly_punctuality
+    description: Hourly line punctuality %, average delay minutes, and p95 delay seconds by region.
+    meta:
+      source_agency: "Renfe GTFS-RT"
+      license: "CC BY 4.0"
+    columns:
+      - name: line_hour_key
+        data_tests: [unique, not_null]
+      - name: line_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_rodalies_lines')
+                field: line_id
+      - name: punctuality_pct
+        data_tests: [not_null]
+
+  - name: fct_weather_delay_attribution
+    description: Excess delay minutes attributable to adverse precipitation and wind gusts (AEMET).
+    meta:
+      source_agency: "Renfe GTFS-RT + AEMET OpenData"
+      license: "CC BY 4.0 / AEMET OpenData"
+    columns:
+      - name: line_region_key
+        data_tests: [unique, not_null]
+      - name: line_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_rodalies_lines')
+                field: line_id
+      - name: weather_attributed_delay_minutes
+        data_tests: [not_null]
+      - name: weather_explained_share_pct
+        data_tests: [not_null]
+
+  - name: fct_incident_detection_sla
+    description: Alert publication & 5-minute incident detection SLA audit table (Renfe + TMB).
+    meta:
+      source_agency: "Renfe Rodalies + TMB Open Data"
+      license: "CC BY 4.0"
+    columns:
+      - name: alert_id
+        data_tests: [unique, not_null]
+      - name: provider
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["RENFE_RODALIES", "TMB_ITRANSIT"]
+      - name: severity
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["INFO", "WARNING", "SEVERE"]
+      - name: region_scope
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["barcelona_amb", "girona", "tarragona", "lleida"]
+
+  - name: fct_territorial_mobility_idescat_ine
+    description: Comarca demographic & income context (Idescat) joined with INE commuter ridership index.
+    meta:
+      source_agency: "Idescat + INE (Estadística de Transporte de Viajeros)"
+      license: "CC BY 4.0 / Reutilización libre INE con atribución"
+    columns:
+      - name: comarca
+        data_tests: [unique, not_null]
+      - name: population_2026
+        data_tests: [not_null]
+      - name: rfdb_per_capita_eur
+        data_tests: [not_null]
+      - name: ine_ridership_index
+        data_tests: [not_null]
+
+  - name: fct_station_intermodal_bcn
+    description: Station intermodal connectivity (Metro, FGC/Tram, Bicing, Bus) from Open Data BCN.
+    meta:
+      source_agency: "Ajuntament de Barcelona — Open Data BCN"
+      license: "CC BY 4.0"
+    columns:
+      - name: stop_id
+        data_tests: [unique, not_null]
+      - name: intermodal_connectivity_score
+        data_tests: [not_null]
+
+  - name: fct_ops_finance_exposure
+    description: CLS-restricted operational financial exposure (Devolució Xpress, bus replacement, SLA penalties).
+    meta:
+      source_agency: "Internal Governed Finance Ledger (Synthetic)"
+      license: "Internal Restricted — OAuth scope metrics:finance"
+    columns:
+      - name: exposure_id
+        data_tests: [unique, not_null]
+      - name: line_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_rodalies_lines')
+                field: line_id
+      - name: region_scope
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["barcelona_amb", "girona", "tarragona", "lleida"]
+      - name: total_financial_exposure_eur
+        data_tests: [not_null]
+
+unit_tests:
+  - name: unit_test_5min_incident_detection_sla
+    description: Verifies <= 300s incident detection SLA boolean and minute conversion.
+    model: fct_incident_detection_sla
+    given:
+      - input: ref('stg_line_incidents')
+        rows:
+          - {alert_id: "U1", provider: "RENFE_RODALIES", line_id: "R1", stop_id: "79100", region_scope: "barcelona_amb", cause: "WEATHER", severity: "SEVERE", active_start_ts: "2026-10-13 08:00:00", feed_published_ts: "2026-10-13 08:04:00", resolved_ts: "2026-10-13 09:00:00", detection_latency_seconds: 240, incident_duration_minutes: 60, description_text: "Storm"}
+          - {alert_id: "U2", provider: "RENFE_RODALIES", line_id: "R3", stop_id: "77105", region_scope: "barcelona_amb", cause: "INFRASTRUCTURE", severity: "WARNING", active_start_ts: "2026-10-13 08:00:00", feed_published_ts: "2026-10-13 08:09:00", resolved_ts: "2026-10-13 08:45:00", detection_latency_seconds: 540, incident_duration_minutes: 45, description_text: "Signal"}
+    expect:
+      rows:
+        - {alert_id: "U1", detection_latency_minutes: 4.0, within_5min_detection_sla: true, is_severe_incident: true}
+        - {alert_id: "U2", detection_latency_minutes: 9.0, within_5min_detection_sla: false, is_severe_incident: false}

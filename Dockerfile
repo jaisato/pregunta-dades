@@ -12,11 +12,11 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --frozen --no-dev --group dbt --no-install-project
 
 COPY README.md LICENSE ./
 COPY src ./src
-RUN uv sync --frozen --no-dev --no-editable
+RUN uv sync --frozen --no-dev --group dbt --no-editable
 
 
 FROM python:3.12-slim-bookworm AS runtime
@@ -29,10 +29,14 @@ RUN groupadd --gid 10001 appgroup \
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PD_DUCKDB_PATH="/data/warehouse/pregunta_dades.duckdb"
+    PD_DUCKDB_PATH="/data/warehouse/pregunta_dades.duckdb" \
+    PD_SEMANTIC_CATALOG_PATH="/app/semantic/catalog_i18n.yaml"
 
 WORKDIR /app
 COPY --from=builder --chown=10001:10001 /app/.venv /app/.venv
+COPY --chown=10001:10001 dbt /app/dbt
+COPY --chown=10001:10001 semantic /app/semantic
+COPY --chown=10001:10001 scripts/build_warehouse.py /app/scripts/build_warehouse.py
 
 USER 10001:10001
 

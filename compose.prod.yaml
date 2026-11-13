@@ -19,6 +19,27 @@ x-prod-hardening: &prod-hardening
   logging: *prod-logging
 
 services:
+  warehouse-init:
+    image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:?IMAGE_TAG digest or tag is required}
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *prod-logging
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid,nodev
+    mem_limit: 512m
+
+  cube:
+    <<: *prod-hardening
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:size=128m,nosuid,nodev
+    environment:
+      CUBEJS_API_SECRET: ${PD_CUBE_API_SECRET:?PD_CUBE_API_SECRET is required in .env.prod}
+
   app:
     <<: *prod-hardening
     image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:?IMAGE_TAG digest or tag is required}
@@ -30,6 +51,7 @@ services:
       PD_APP_ENV: production
       PD_PUBLIC_BASE_URL: https://pregunta-dades.jasato.com
       PD_MCP_PUBLIC_URL: https://pregunta-dades.jasato.com/mcp
+      PD_CUBE_API_SECRET: ${PD_CUBE_API_SECRET:?PD_CUBE_API_SECRET is required in .env.prod}
 
   caddy:
     <<: *prod-hardening

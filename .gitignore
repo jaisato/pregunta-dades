@@ -21,12 +21,16 @@ build/
 *.pem
 *.key
 
-# Local warehouse & dbt artifacts
+# Local warehouse & dbt artifacts (reproducibly built via `make dbt-build`)
 warehouse/*.duckdb
 warehouse/*.duckdb.wal
+warehouse/gold_parquet/
+warehouse/manifest.json
+warehouse/run_results.json
 dbt/target/
 dbt/logs/
 dbt/dbt_packages/
+dbt/.user.yml
 
 # Terraform state & vars
 infra/terraform/.terraform/

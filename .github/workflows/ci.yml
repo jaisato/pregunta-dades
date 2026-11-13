@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   quality-and-tests:
-    name: Ruff, Mypy Strict, Import-Linter, Pytest (>=90% Branch Cov) & FinOps Gate
+    name: dbt Gold (62 Tests), Ruff, Mypy Strict, Import-Linter, Pytest (>=90% Cov) & FinOps Gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,8 +23,11 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
 
-      - name: Install locked dependencies
-        run: uv sync --frozen
+      - name: Install locked dependencies (including dbt group)
+        run: uv sync --frozen --all-groups
+
+      - name: Build dbt Gold Warehouse & Run 62 dbt Data/Unit Tests
+        run: uv run python scripts/build_warehouse.py
 
       - name: Lint & Format (Ruff)
         run: |
@@ -43,18 +46,18 @@ jobs:
       - name: Production Compose & FinOps Budget Gate
         run: |
           uv run python scripts/check_budget.py --compose-file compose.prod.yaml
-          IMAGE_TAG=sha-${{ github.sha }} CLOUDFLARE_TUNNEL_TOKEN=ci_placeholder \
+          IMAGE_TAG=sha-${{ github.sha }} CLOUDFLARE_TUNNEL_TOKEN=ci_placeholder PD_CUBE_API_SECRET=ci_secret \
             docker compose -f compose.yaml -f compose.prod.yaml config >/dev/null
           docker compose -f compose.yaml -f compose.local.yaml config >/dev/null
 
   docker-smoke:
-    name: Multi-Stage Non-Root Docker Build & E2E Smoke Check
+    name: Multi-Stage Non-Root Docker Build, Cube Core & E2E Smoke Check
     runs-on: ubuntu-latest
     needs: quality-and-tests
     steps:
       - uses: actions/checkout@v4
 
-      - name: Bootstrap local env & start Docker Compose stack
+      - name: Bootstrap local env & start Docker Compose stack (warehouse-init + cube + app + caddy)
         run: |
           make bootstrap
           docker compose -f compose.yaml -f compose.local.yaml --env-file .env.local up -d --build

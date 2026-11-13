@@ -1,0 +1,41 @@
+name: "pregunta_dades_dbt"
+version: "0.1.0"
+config-version: 2
+
+profile: "pregunta_dades"
+
+model-paths: ["models"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+seeds:
+  pregunta_dades_dbt:
+    +schema: raw_seeds
+    raw_rodalies_stations:
+      +column_types:
+        stop_id: varchar
+        weather_station_id: varchar
+    raw_stop_arrivals:
+      +column_types:
+        stop_id: varchar
+    raw_weather_hourly:
+      +column_types:
+        weather_station_id: varchar
+    raw_line_incidents:
+      +column_types:
+        stop_id: varchar
+    raw_opendatabcn_intermodal:
+      +column_types:
+        stop_id: varchar
+
+models:
+  pregunta_dades_dbt:
+    staging:
+      +materialized: view
+    gold:
+      +materialized: table

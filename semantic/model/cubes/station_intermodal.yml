@@ -1,0 +1,25 @@
+cubes:
+  - name: station_intermodal
+    sql: >
+      SELECT * FROM read_parquet('/data/warehouse/gold_parquet/fct_station_intermodal_bcn.parquet')
+    dimensions:
+      - name: stop_id
+        sql: stop_id
+        type: string
+        primary_key: true
+      - name: stop_name
+        sql: stop_name
+        type: string
+      - name: municipality
+        sql: municipality
+        type: string
+      - name: comarca
+        sql: comarca
+        type: string
+      - name: region_scope
+        sql: region_scope
+        type: string
+    measures:
+      - name: intermodal_connectivity_score_avg
+        sql: "ROUND(COALESCE(AVG(intermodal_connectivity_score), 0.0), 2)"
+        type: number

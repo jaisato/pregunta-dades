@@ -1,25 +1,81 @@
 name: pregunta-dades
 
 services:
+  warehouse-init:
+    image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:-local}
+    restart: "no"
+    command:
+      - python
+      - /app/scripts/build_warehouse.py
+      - --duckdb-path
+      - /data/warehouse/pregunta_dades.duckdb
+    volumes:
+      - pd_warehouse:/data/warehouse
+    networks:
+      - pd_internal
+
+  cube:
+    image: cubejs/cube:v1.2.26
+    depends_on:
+      warehouse-init:
+        condition: service_completed_successfully
+    environment:
+      CUBEJS_DEV_MODE: "false"
+      CUBEJS_DB_TYPE: duckdb
+      CUBEJS_API_SECRET: ${PD_CUBE_API_SECRET:-local-dev-cube-secret-change-in-prod-32b}
+      CUBEJS_CACHE_AND_QUEUE_DRIVER: memory
+      CUBEJS_TELEMETRY: "false"
+    volumes:
+      - ./semantic:/cube/conf:ro
+      - pd_warehouse:/data/warehouse:ro
+    networks:
+      - pd_internal
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+
   app:
     image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:-local}
+    depends_on:
+      warehouse-init:
+        condition: service_completed_successfully
+      cube:
+        condition: service_healthy
     environment:
       PD_APP_ENV: ${PD_APP_ENV:-local}
       PD_PUBLIC_BASE_URL: ${PD_PUBLIC_BASE_URL:-http://127.0.0.1:18084}
       PD_DEFAULT_LOCALE: ${PD_DEFAULT_LOCALE:-ca}
       PD_DUCKDB_PATH: /data/warehouse/pregunta_dades.duckdb
+      PD_SEMANTIC_CATALOG_PATH: /app/semantic/catalog_i18n.yaml
+      PD_SEMANTIC_BACKEND: ${PD_SEMANTIC_BACKEND:-cube}
       PD_CUBE_API_URL: ${PD_CUBE_API_URL:-http://cube:4000/cubejs-api/v1}
+      PD_CUBE_API_SECRET: ${PD_CUBE_API_SECRET:-local-dev-cube-secret-change-in-prod-32b}
       PD_MCP_PUBLIC_URL: ${PD_MCP_PUBLIC_URL:-http://127.0.0.1:18084/mcp}
       PD_LLM_PROVIDER: ${PD_LLM_PROVIDER:-deterministic-stub}
       PD_LLM_BASE_URL: ${PD_LLM_BASE_URL:-http://127.0.0.1:11434/v1}
       PD_OTEL_SERVICE_NAME: ${PD_OTEL_SERVICE_NAME:-pregunta-dades}
       PD_OTEL_EXPORTER_OTLP_ENDPOINT: ${PD_OTEL_EXPORTER_OTLP_ENDPOINT:-}
     volumes:
-      - pd_warehouse:/data/warehouse
+      - pd_warehouse:/data/warehouse:ro
     networks:
       - pd_internal
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()",
+        ]
       interval: 10s
       timeout: 3s
       retries: 5

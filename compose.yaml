@@ -1,0 +1,53 @@
+name: pregunta-dades
+
+services:
+  app:
+    image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:-local}
+    environment:
+      PD_APP_ENV: ${PD_APP_ENV:-local}
+      PD_PUBLIC_BASE_URL: ${PD_PUBLIC_BASE_URL:-http://127.0.0.1:18084}
+      PD_DEFAULT_LOCALE: ${PD_DEFAULT_LOCALE:-ca}
+      PD_DUCKDB_PATH: /data/warehouse/pregunta_dades.duckdb
+      PD_CUBE_API_URL: ${PD_CUBE_API_URL:-http://cube:4000/cubejs-api/v1}
+      PD_MCP_PUBLIC_URL: ${PD_MCP_PUBLIC_URL:-http://127.0.0.1:18084/mcp}
+      PD_LLM_PROVIDER: ${PD_LLM_PROVIDER:-deterministic-stub}
+      PD_LLM_BASE_URL: ${PD_LLM_BASE_URL:-http://127.0.0.1:11434/v1}
+      PD_OTEL_SERVICE_NAME: ${PD_OTEL_SERVICE_NAME:-pregunta-dades}
+      PD_OTEL_EXPORTER_OTLP_ENDPOINT: ${PD_OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    volumes:
+      - pd_warehouse:/data/warehouse
+    networks:
+      - pd_internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  caddy:
+    image: caddy:2.9.1-alpine
+    depends_on:
+      app:
+        condition: service_healthy
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - pd_caddy_data:/data
+      - pd_caddy_config:/config
+    networks:
+      - pd_internal
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+networks:
+  pd_internal:
+    driver: bridge
+
+volumes:
+  pd_warehouse:
+  pd_caddy_data:
+  pd_caddy_config:

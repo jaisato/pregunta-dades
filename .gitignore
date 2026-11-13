@@ -1,0 +1,34 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.import_linter_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Environment & secrets
+.env
+.env.local
+.env.prod
+*.pem
+*.key
+
+# Local warehouse & dbt artifacts
+warehouse/*.duckdb
+warehouse/*.duckdb.wal
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+
+# Terraform state & vars
+infra/terraform/.terraform/
+infra/terraform/*.tfstate*
+infra/terraform/terraform.tfvars

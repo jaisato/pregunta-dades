@@ -1,0 +1,69 @@
+name: CI — Quality, Architecture, Security & Docker
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality-and-tests:
+    name: Ruff, Mypy Strict, Import-Linter, Pytest (>=90% Branch Cov) & FinOps Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install locked dependencies
+        run: uv sync --frozen
+
+      - name: Lint & Format (Ruff)
+        run: |
+          uv run ruff check src tests scripts
+          uv run ruff format --check src tests scripts
+
+      - name: Static Type Check (Mypy --strict)
+        run: uv run mypy src tests scripts
+
+      - name: Hexagonal Architecture Contracts (Import-Linter)
+        run: uv run lint-imports
+
+      - name: Unit & Integration Tests with Branch Coverage Gate
+        run: uv run pytest --cov --cov-report=term-missing --cov-report=xml
+
+      - name: Production Compose & FinOps Budget Gate
+        run: |
+          uv run python scripts/check_budget.py --compose-file compose.prod.yaml
+          IMAGE_TAG=sha-${{ github.sha }} CLOUDFLARE_TUNNEL_TOKEN=ci_placeholder \
+            docker compose -f compose.yaml -f compose.prod.yaml config >/dev/null
+          docker compose -f compose.yaml -f compose.local.yaml config >/dev/null
+
+  docker-smoke:
+    name: Multi-Stage Non-Root Docker Build & E2E Smoke Check
+    runs-on: ubuntu-latest
+    needs: quality-and-tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bootstrap local env & start Docker Compose stack
+        run: |
+          make bootstrap
+          docker compose -f compose.yaml -f compose.local.yaml --env-file .env.local up -d --build
+
+      - name: Verify Caddy proxy, readiness & Prometheus metrics on loopback
+        run: |
+          make local-check
+          curl -fsS http://127.0.0.1:18084/metrics | grep -q "pregunta_dades_http_requests_total"
+
+      - name: Teardown stack cleanly
+        if: always()
+        run: make local-down

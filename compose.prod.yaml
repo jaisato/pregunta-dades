@@ -1,0 +1,53 @@
+# ==============================================================================
+# pregunta-dades — Hardened Production Overlay (Shared Hetzner VPS + Cloudflare Tunnel)
+# Subdomain: https://pregunta-dades.jasato.com
+# Memory ceiling: <= 2252 MiB (2.20 GiB) across all services; zero public host ports.
+# ==============================================================================
+
+x-prod-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "15m"
+    max-file: "3"
+
+x-prod-hardening: &prod-hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging: *prod-logging
+
+services:
+  app:
+    <<: *prod-hardening
+    image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:?IMAGE_TAG digest or tag is required}
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    mem_limit: 512m
+    environment:
+      PD_APP_ENV: production
+      PD_PUBLIC_BASE_URL: https://pregunta-dades.jasato.com
+      PD_MCP_PUBLIC_URL: https://pregunta-dades.jasato.com/mcp
+
+  caddy:
+    <<: *prod-hardening
+    mem_limit: 128m
+
+  cloudflared:
+    image: cloudflare/cloudflared:2025.2.0
+    <<: *prod-hardening
+    read_only: true
+    mem_limit: 128m
+    depends_on:
+      caddy:
+        condition: service_healthy
+    networks:
+      - pd_internal
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+      - --token
+      - ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN is required in .env.prod}

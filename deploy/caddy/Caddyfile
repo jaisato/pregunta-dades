@@ -1,0 +1,22 @@
+{
+    auto_https off
+    admin off
+}
+
+:8080 {
+    encode zstd gzip
+
+    header {
+        -Server
+        X-Robots-Tag "noindex, nofollow"
+    }
+
+    handle {
+        reverse_proxy app:8000 {
+            header_up X-Forwarded-Proto {header.X-Forwarded-Proto}
+            health_uri /health
+            health_interval 10s
+            health_timeout 3s
+        }
+    }
+}

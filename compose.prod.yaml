@@ -55,6 +55,12 @@ services:
       PD_OAUTH_ISSUER_URL: ${PD_OAUTH_ISSUER_URL:-https://pregunta-dades.jasato.com}
       PD_OAUTH_JWKS_URL: ${PD_OAUTH_JWKS_URL:-}
       PD_CUBE_API_SECRET: ${PD_CUBE_API_SECRET:?PD_CUBE_API_SECRET is required in .env.prod}
+      PD_LLM_PROVIDER: ${PD_LLM_PROVIDER:-inferagate}
+      PD_LLM_MODEL: ${PD_LLM_MODEL:-fast}
+      PD_LLM_BASE_URL: ${PD_LLM_BASE_URL:-http://127.0.0.1:8000/v1}
+      PD_LLM_API_KEY: ${PD_LLM_API_KEY:-}
+      PD_OTEL_EXPORTER_OTLP_ENDPOINT: ${PD_OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PD_OTEL_EXPORTER_OTLP_HEADERS: ${PD_OTEL_EXPORTER_OTLP_HEADERS:-}
 
   app-replica:
     <<: *prod-hardening
@@ -71,6 +77,12 @@ services:
       PD_OAUTH_ISSUER_URL: ${PD_OAUTH_ISSUER_URL:-https://pregunta-dades.jasato.com}
       PD_OAUTH_JWKS_URL: ${PD_OAUTH_JWKS_URL:-}
       PD_CUBE_API_SECRET: ${PD_CUBE_API_SECRET:?PD_CUBE_API_SECRET is required in .env.prod}
+      PD_LLM_PROVIDER: ${PD_LLM_PROVIDER:-inferagate}
+      PD_LLM_MODEL: ${PD_LLM_MODEL:-fast}
+      PD_LLM_BASE_URL: ${PD_LLM_BASE_URL:-http://127.0.0.1:8000/v1}
+      PD_LLM_API_KEY: ${PD_LLM_API_KEY:-}
+      PD_OTEL_EXPORTER_OTLP_ENDPOINT: ${PD_OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PD_OTEL_EXPORTER_OTLP_HEADERS: ${PD_OTEL_EXPORTER_OTLP_HEADERS:-}
 
   caddy:
     <<: *prod-hardening

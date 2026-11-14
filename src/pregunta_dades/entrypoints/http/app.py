@@ -15,7 +15,12 @@ from starlette.applications import Starlette
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from pregunta_dades.application.health import SystemHealthService
-from pregunta_dades.application.ports import AnalyticalAgentPort, OAuthTokenPort
+from pregunta_dades.application.ports import (
+    AnalyticalAgentPort,
+    NoOpTelemetry,
+    OAuthTokenPort,
+    TelemetryPort,
+)
 from pregunta_dades.application.semantic import SemanticQueryService, resolve_role_principal
 from pregunta_dades.domain.errors import DomainError
 from pregunta_dades.domain.models import AgentAnswer, Locale, SecurityPrincipal
@@ -114,6 +119,7 @@ def build_http_app(
     semantic_service: SemanticQueryService | None = None,
     oauth_port: OAuthTokenPort | None = None,
     agent_port: AnalyticalAgentPort | None = None,
+    telemetry: TelemetryPort | None = None,
     mcp_public_url: str = "http://127.0.0.1:18084/mcp",
     replica_id: str = "mcp-1",
     mcp_allowed_hosts: Sequence[str] = ("*",),
@@ -121,6 +127,7 @@ def build_http_app(
     registry: CollectorRegistry | None = None,
 ) -> FastAPI:
     """Create the FastAPI application wired to health, OAuth 2.1, `/api/v1/ask`, UI, and `/mcp`."""
+    tel: TelemetryPort = telemetry if telemetry is not None else NoOpTelemetry()
     prom_registry = registry if registry is not None else CollectorRegistry()
     http_requests_total = Counter(
         "pregunta_dades_http_requests_total",
@@ -150,7 +157,12 @@ def build_http_app(
     def _create_mcp_starlette() -> Starlette | None:
         if semantic_service is None or oauth_port is None:
             return None
-        mcp_srv = build_mcp_server(semantic_service, default_locale=default_locale)
+        mcp_srv = build_mcp_server(
+            semantic_service,
+            default_locale=default_locale,
+            telemetry=tel,
+            replica_id=replica_id,
+        )
         return build_mcp_http_app(
             mcp_srv,
             semantic_service,
@@ -206,46 +218,59 @@ def build_http_app(
                 (v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == b"traceparent"),
                 None,
             )
-            trace_id = extract_trace_id(raw_tp)
             status_code = 500
 
-            async def wrapped_send(message: Message) -> None:
-                nonlocal status_code
-                if message["type"] == "http.response.start":
-                    status_code = int(message.get("status", 200))
-                    headers = _merge_headers(
-                        list(message.get("headers") or []),
-                        [
-                            (b"x-content-type-options", b"nosniff"),
-                            (b"x-frame-options", b"DENY"),
-                            (b"referrer-policy", b"strict-origin-when-cross-origin"),
-                            (
-                                b"content-security-policy",
-                                (
-                                    b"default-src 'self'; script-src 'self'; connect-src 'self'; "
-                                    b"style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
-                                ),
-                            ),
-                            (b"x-mcp-replica", replica_id.encode("latin-1")),
-                            (b"x-trace-id", trace_id.encode("ascii")),
-                        ],
-                    )
-                    message = {**message, "headers": headers}
-                await send(message)
+            with tel.start_span(
+                f"http.server {method} {metric_path}",
+                kind="server",
+                attributes={
+                    "http.request.method": method,
+                    "url.path": metric_path,
+                    "mcp.replica.id": replica_id,
+                },
+                traceparent=raw_tp,
+            ) as http_span:
+                trace_id = tel.current_trace_id() or extract_trace_id(raw_tp)
 
-            if is_mcp:
-                mcp_scope = {**scope, "path": "/mcp"}
-                active_mcp: Starlette | None = getattr(app.state, "mcp_http_app", None)
-                if active_mcp is not None:
-                    await active_mcp(mcp_scope, receive, wrapped_send)
+                async def wrapped_send(message: Message) -> None:
+                    nonlocal status_code
+                    if message["type"] == "http.response.start":
+                        status_code = int(message.get("status", 200))
+                        headers = _merge_headers(
+                            list(message.get("headers") or []),
+                            [
+                                (b"x-content-type-options", b"nosniff"),
+                                (b"x-frame-options", b"DENY"),
+                                (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                                (
+                                    b"content-security-policy",
+                                    (
+                                        b"default-src 'self'; script-src 'self'; connect-src 'self'; "
+                                        b"style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+                                    ),
+                                ),
+                                (b"x-mcp-replica", replica_id.encode("latin-1")),
+                                (b"x-trace-id", trace_id.encode("ascii")),
+                            ],
+                        )
+                        message = {**message, "headers": headers}
+                    await send(message)
+
+                if is_mcp:
+                    mcp_scope = {**scope, "path": "/mcp"}
+                    active_mcp: Starlette | None = getattr(app.state, "mcp_http_app", None)
+                    if active_mcp is not None:
+                        await active_mcp(mcp_scope, receive, wrapped_send)
+                    else:
+                        ephemeral_mcp = _create_mcp_starlette()
+                        assert ephemeral_mcp is not None  # noqa: S101
+                        async with ephemeral_mcp.router.lifespan_context(ephemeral_mcp):
+                            await ephemeral_mcp(mcp_scope, receive, wrapped_send)
+                    mcp_requests_total.labels(replica=replica_id, status=str(status_code)).inc()
                 else:
-                    ephemeral_mcp = _create_mcp_starlette()
-                    assert ephemeral_mcp is not None  # noqa: S101
-                    async with ephemeral_mcp.router.lifespan_context(ephemeral_mcp):
-                        await ephemeral_mcp(mcp_scope, receive, wrapped_send)
-                mcp_requests_total.labels(replica=replica_id, status=str(status_code)).inc()
-            else:
-                await self._inner(scope, receive, wrapped_send)
+                    await self._inner(scope, receive, wrapped_send)
+
+                http_span.set_attribute("http.response.status_code", status_code)
 
             elapsed = time.perf_counter() - started
             http_requests_total.labels(method=method, path=metric_path, status=str(status_code)).inc()
@@ -445,7 +470,7 @@ def build_http_app(
                 if payload.locale and payload.locale.strip()
                 else None
             )
-            trace_id = extract_trace_id(request.headers.get("traceparent"))
+            trace_id = tel.current_trace_id() or extract_trace_id(request.headers.get("traceparent"))
             answer = await _agent.ask(
                 resolved,
                 payload.question,

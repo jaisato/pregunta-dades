@@ -1,4 +1,4 @@
-# Local override — loopback-only ports (never bound to 0.0.0.0)
+# Local override — loopback-only ports (never bound to 0.0.0.0) + observability/ollama profiles
 services:
   warehouse-init:
     build:
@@ -22,3 +22,40 @@ services:
   caddy:
     ports:
       - "127.0.0.1:18084:8080"
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.65.0
+    profiles: ["observability"]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:16686:16686"
+    networks:
+      - pd_internal
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.119.0
+    profiles: ["observability"]
+    depends_on:
+      - jaeger
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./deploy/otel/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:14318:4318"
+      - "127.0.0.1:18889:8889"
+    networks:
+      - pd_internal
+
+  ollama:
+    image: ollama/ollama:0.5.7
+    profiles: ["ollama"]
+    ports:
+      - "127.0.0.1:11435:11434"
+    volumes:
+      - pd_ollama:/root/.ollama
+    networks:
+      - pd_internal
+
+volumes:
+  pd_ollama:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -27,6 +28,7 @@ from mcp.types import (
     ToolAnnotations,
 )
 
+from pregunta_dades.application.ports import NoOpTelemetry, TelemetryPort
 from pregunta_dades.application.semantic import SemanticQueryService
 from pregunta_dades.domain.errors import (
     DomainError,
@@ -266,8 +268,13 @@ async def dispatch_governed_tool(
     call_ctx: McpCallContext,
     tool_name: str,
     raw_arguments: Mapping[str, Any] | None,
+    *,
+    telemetry: TelemetryPort | None = None,
+    replica_id: str = "mcp-1",
 ) -> CallToolResult:
     """Execute one of the 4 governed tools propagating OAuth RLS/CLS, locale, and trace ID."""
+    started = time.perf_counter()
+    tel: TelemetryPort = telemetry if telemetry is not None else NoOpTelemetry()
     args = dict(raw_arguments) if raw_arguments is not None else {}
     loc_arg = args.get("locale")
     locale = (
@@ -275,117 +282,172 @@ async def dispatch_governed_tool(
         if isinstance(loc_arg, str)
         else call_ctx.locale
     )
+    rls_regions = tuple(r.value for r in call_ctx.principal.effective_regions())
 
-    try:
-        if tool_name == "list_metrics":
-            domain = str(args["domain"]) if args.get("domain") is not None else None
-            search = str(args["search"]) if args.get("search") is not None else None
-            specs = await semantic_service.list_metrics(call_ctx.principal, domain=domain, search=search)
-            return _ok_tool_result(
-                {
-                    "catalog_version": semantic_service.catalog_version,
-                    "locale": locale.value,
-                    "tenant_id": call_ctx.principal.tenant_id,
-                    "trace_id": call_ctx.trace_id,
-                    "count": len(specs),
-                    "metrics": [
-                        {
-                            "name": s.name,
-                            "domain": s.domain,
-                            "title": s.title.for_locale(locale),
-                            "description": s.description.for_locale(locale),
-                            "unit": s.unit,
-                            "allowed_dimensions": list(s.allowed_dimensions),
-                            "allowed_granularities": list(s.allowed_granularities),
-                            "bounds": {
-                                "min_value": s.bounds.min_value,
-                                "max_value": s.bounds.max_value,
-                            },
-                        }
-                        for s in specs
-                    ],
-                }
-            )
+    with tel.start_span(
+        f"mcp.tool.{tool_name}",
+        kind="server",
+        attributes={
+            "mcp.tool.name": tool_name,
+            "mcp.replica.id": replica_id,
+            "semantic.locale": locale.value,
+            "semantic.rls.regions": rls_regions,
+        },
+    ) as span:
+        try:
+            if tool_name == "list_metrics":
+                domain = str(args["domain"]) if args.get("domain") is not None else None
+                search = str(args["search"]) if args.get("search") is not None else None
+                specs = await semantic_service.list_metrics(
+                    call_ctx.principal, domain=domain, search=search
+                )
+                span.set_attribute("semantic.metric.count", len(specs))
+                tel.record_mcp_tool_call(
+                    tool_name=tool_name,
+                    status="ok",
+                    replica_id=replica_id,
+                    duration_seconds=time.perf_counter() - started,
+                )
+                return _ok_tool_result(
+                    {
+                        "catalog_version": semantic_service.catalog_version,
+                        "locale": locale.value,
+                        "tenant_id": call_ctx.principal.tenant_id,
+                        "trace_id": call_ctx.trace_id,
+                        "count": len(specs),
+                        "metrics": [
+                            {
+                                "name": s.name,
+                                "domain": s.domain,
+                                "title": s.title.for_locale(locale),
+                                "description": s.description.for_locale(locale),
+                                "unit": s.unit,
+                                "allowed_dimensions": list(s.allowed_dimensions),
+                                "allowed_granularities": list(s.allowed_granularities),
+                                "bounds": {
+                                    "min_value": s.bounds.min_value,
+                                    "max_value": s.bounds.max_value,
+                                },
+                            }
+                            for s in specs
+                        ],
+                    }
+                )
 
-        if tool_name == "query_metric":
-            raw_metrics = args.get("metrics")
-            if not isinstance(raw_metrics, list) or not raw_metrics:
-                raise DomainError("invalid_metric_query", "'metrics' must be a non-empty list.")
-            raw_dims = args.get("dimensions") or []
-            if not isinstance(raw_dims, list):
-                raise DomainError("invalid_metric_query", "'dimensions' must be a list of strings.")
-            gran = str(args["granularity"]) if args.get("granularity") is not None else None
-            order_by = str(args["order_by"]) if args.get("order_by") is not None else None
-            order_desc = bool(args.get("order_desc", True))
-            limit = int(args.get("limit", 100))
-            filters = _parse_filters(args.get("filters"))
+            if tool_name == "query_metric":
+                raw_metrics = args.get("metrics")
+                if not isinstance(raw_metrics, list) or not raw_metrics:
+                    raise DomainError("invalid_metric_query", "'metrics' must be a non-empty list.")
+                raw_dims = args.get("dimensions") or []
+                if not isinstance(raw_dims, list):
+                    raise DomainError("invalid_metric_query", "'dimensions' must be a list of strings.")
+                gran = str(args["granularity"]) if args.get("granularity") is not None else None
+                order_by = str(args["order_by"]) if args.get("order_by") is not None else None
+                order_desc = bool(args.get("order_desc", True))
+                limit = int(args.get("limit", 100))
+                filters = _parse_filters(args.get("filters"))
+                metric_tuple = tuple(str(m) for m in raw_metrics)
+                span.set_attribute("semantic.metric.names", metric_tuple)
+                span.set_attribute("semantic.governance.badge", GovernanceBadge.GOVERNED_METRIC.value)
 
-            result = await semantic_service.query_metric(
-                call_ctx.principal,
-                metrics=tuple(str(m) for m in raw_metrics),
-                dimensions=tuple(str(d) for d in raw_dims),
-                granularity=gran,
-                filters=filters,
-                order_by=order_by,
-                order_desc=order_desc,
-                limit=limit,
-            )
-            return _ok_tool_result(
-                {
-                    **result,
-                    "governance_badge": GovernanceBadge.GOVERNED_METRIC.value,
-                    "tenant_id": call_ctx.principal.tenant_id,
-                    "locale": locale.value,
-                    "trace_id": call_ctx.trace_id,
-                }
-            )
+                result = await semantic_service.query_metric(
+                    call_ctx.principal,
+                    metrics=metric_tuple,
+                    dimensions=tuple(str(d) for d in raw_dims),
+                    granularity=gran,
+                    filters=filters,
+                    order_by=order_by,
+                    order_desc=order_desc,
+                    limit=limit,
+                )
+                tel.record_mcp_tool_call(
+                    tool_name=tool_name,
+                    status="ok",
+                    replica_id=replica_id,
+                    duration_seconds=time.perf_counter() - started,
+                )
+                return _ok_tool_result(
+                    {
+                        **result,
+                        "governance_badge": GovernanceBadge.GOVERNED_METRIC.value,
+                        "tenant_id": call_ctx.principal.tenant_id,
+                        "locale": locale.value,
+                        "trace_id": call_ctx.trace_id,
+                    }
+                )
 
-        if tool_name == "explain_lineage":
-            metric_name = str(args.get("metric_name") or "").strip()
-            if not metric_name:
-                raise DomainError("invalid_metric_query", "'metric_name' is required.")
-            graph = await semantic_service.explain_lineage(call_ctx.principal, metric_name, locale)
-            return _ok_tool_result(
-                {
-                    "metric_name": graph.metric_name,
-                    "locale": locale.value,
-                    "dbt_tests_passed": graph.dbt_tests_passed,
-                    "trace_id": call_ctx.trace_id,
-                    "nodes": [
-                        {
-                            "node_id": n.node_id,
-                            "kind": n.kind,
-                            "name": n.name,
-                            "description": n.description,
-                            "license": n.license_name,
-                        }
-                        for n in graph.nodes
-                    ],
-                }
-            )
+            if tool_name == "explain_lineage":
+                metric_name = str(args.get("metric_name") or "").strip()
+                if not metric_name:
+                    raise DomainError("invalid_metric_query", "'metric_name' is required.")
+                span.set_attribute("semantic.metric.names", (metric_name,))
+                graph = await semantic_service.explain_lineage(call_ctx.principal, metric_name, locale)
+                tel.record_mcp_tool_call(
+                    tool_name=tool_name,
+                    status="ok",
+                    replica_id=replica_id,
+                    duration_seconds=time.perf_counter() - started,
+                )
+                return _ok_tool_result(
+                    {
+                        "metric_name": graph.metric_name,
+                        "locale": locale.value,
+                        "dbt_tests_passed": graph.dbt_tests_passed,
+                        "trace_id": call_ctx.trace_id,
+                        "nodes": [
+                            {
+                                "node_id": n.node_id,
+                                "kind": n.kind,
+                                "name": n.name,
+                                "description": n.description,
+                                "license": n.license_name,
+                            }
+                            for n in graph.nodes
+                        ],
+                    }
+                )
 
-        if tool_name == "preview_dimension_values":
-            dim_name = str(args.get("dimension_name") or "").strip()
-            if not dim_name:
-                raise DomainError("invalid_metric_query", "'dimension_name' is required.")
-            search = str(args["search"]) if args.get("search") is not None else None
-            limit = int(args.get("limit", 25))
-            values = await semantic_service.preview_dimension_values(
-                call_ctx.principal, dim_name, search=search, limit=limit
-            )
-            return _ok_tool_result(
-                {
-                    "dimension_name": dim_name,
-                    "tenant_id": call_ctx.principal.tenant_id,
-                    "trace_id": call_ctx.trace_id,
-                    "count": len(values),
-                    "values": list(values),
-                }
-            )
+            if tool_name == "preview_dimension_values":
+                dim_name = str(args.get("dimension_name") or "").strip()
+                if not dim_name:
+                    raise DomainError("invalid_metric_query", "'dimension_name' is required.")
+                search = str(args["search"]) if args.get("search") is not None else None
+                limit = int(args.get("limit", 25))
+                values = await semantic_service.preview_dimension_values(
+                    call_ctx.principal, dim_name, search=search, limit=limit
+                )
+                tel.record_mcp_tool_call(
+                    tool_name=tool_name,
+                    status="ok",
+                    replica_id=replica_id,
+                    duration_seconds=time.perf_counter() - started,
+                )
+                return _ok_tool_result(
+                    {
+                        "dimension_name": dim_name,
+                        "tenant_id": call_ctx.principal.tenant_id,
+                        "trace_id": call_ctx.trace_id,
+                        "count": len(values),
+                        "values": list(values),
+                    }
+                )
 
-        raise MCPError(INVALID_PARAMS, f"Unknown governed tool '{tool_name}'.")
-    except DomainError as exc:
-        return _err_tool_result(exc, call_ctx)
+            tel.record_mcp_tool_call(
+                tool_name=tool_name,
+                status="error",
+                replica_id=replica_id,
+                duration_seconds=time.perf_counter() - started,
+            )
+            raise MCPError(INVALID_PARAMS, f"Unknown governed tool '{tool_name}'.")
+        except DomainError as exc:
+            span.record_error(exc.code, exc.message)
+            tel.record_mcp_tool_call(
+                tool_name=tool_name,
+                status=f"err_{_status_for_domain_error(exc)}",
+                replica_id=replica_id,
+                duration_seconds=time.perf_counter() - started,
+            )
+            return _err_tool_result(exc, call_ctx)
 
 
 async def list_governed_resources(

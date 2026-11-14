@@ -1,0 +1,65 @@
+# OpenTelemetry Collector configuration for pregunta-dades (Phase 4)
+# Receives OTLP/HTTP (4318) & OTLP/gRPC (4317), enforces defense-in-depth header stripping,
+# and exports distributed GenAI + MCP + Semantic Layer traces to Jaeger (local) / Observatory (prod).
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 128
+    spike_limit_mib: 32
+
+  attributes/privacy:
+    actions:
+      - key: authorization
+        action: delete
+      - key: http.request.header.authorization
+        action: delete
+      - key: x-goog-api-key
+        action: delete
+      - key: api_key
+        action: delete
+      - key: cookie
+        action: delete
+      - key: set-cookie
+        action: delete
+
+  batch:
+    send_batch_size: 256
+    timeout: 2s
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    namespace: pregunta_dades_otel
+
+  debug:
+    verbosity: basic
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/privacy, batch]
+      exporters: [otlp/jaeger, debug]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]

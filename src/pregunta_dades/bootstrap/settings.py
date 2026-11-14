@@ -39,9 +39,14 @@ class Settings(BaseSettings):
     llm_provider: Literal["deterministic-stub", "inferagate", "gemini", "alia-40b", "ollama"] = (
         "deterministic-stub"
     )
+    llm_model: str = ""
     llm_base_url: str = "http://127.0.0.1:11434/v1"
+    llm_api_key: str = ""
+    llm_timeout_seconds: float = 8.0
+    llm_reformulate_narrative: bool | None = None
     otel_service_name: str = "pregunta-dades"
     otel_exporter_otlp_endpoint: str = ""
+    otel_exporter_otlp_headers: str = ""
 
     @property
     def effective_oauth_issuer_url(self) -> str:

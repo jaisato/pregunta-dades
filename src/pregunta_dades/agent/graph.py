@@ -23,7 +23,13 @@ from pregunta_dades.agent.verifier import (
     sanitize_untrusted_rows,
     verify_execution_and_narrative,
 )
-from pregunta_dades.application.ports import PlannerPort, SandboxSqlPort
+from pregunta_dades.application.ports import (
+    NarrativeSynthesizerPort,
+    NoOpTelemetry,
+    PlannerPort,
+    SandboxSqlPort,
+    TelemetryPort,
+)
 from pregunta_dades.application.semantic import SemanticQueryService
 from pregunta_dades.domain.errors import (
     DomainError,
@@ -38,6 +44,7 @@ from pregunta_dades.domain.models import (
     AgentStepTrace,
     GovernanceBadge,
     LineageGraph,
+    LlmUsage,
     Locale,
     LocalizedText,
     MetricSpec,
@@ -94,6 +101,7 @@ class AgentGraphState(TypedDict, total=False):
     http_status: int
 
     draft_narrative: str
+    synthesis_usage: LlmUsage | None
     verification: VerificationVerdict
     answer_text: str
     steps: tuple[AgentStepTrace, ...]
@@ -111,12 +119,18 @@ class GovernedAnalyticalAgent:
         sandbox_port: SandboxSqlPort,
         *,
         planner: PlannerPort | None = None,
+        narrative_synthesizer: NarrativeSynthesizerPort | None = None,
+        telemetry: TelemetryPort | None = None,
+        replica_id: str = "mcp-1",
         default_locale: Locale = Locale.CA,
         draft_narrative_hook: DraftNarrativeHook | None = None,
     ) -> None:
         self._semantic = semantic_service
         self._sandbox = sandbox_port
         self._planner: PlannerPort = planner if planner is not None else DeterministicCatalogPlanner()
+        self._synthesizer = narrative_synthesizer
+        self._telemetry: TelemetryPort = telemetry if telemetry is not None else NoOpTelemetry()
+        self._replica_id = replica_id
         self._default_locale = default_locale
         self._draft_hook = draft_narrative_hook
         self._graph = self._compile_graph()
@@ -242,22 +256,65 @@ class GovernedAnalyticalAgent:
         locale = state["locale"]
         spec_map = {s.name: s for s in self._semantic.list_all_catalog_metrics()}
         specs = tuple(spec_map[m] for m in plan.metrics if m in spec_map)
+        rls_regions = tuple(r.value for r in principal.effective_regions())
 
         try:
-            query_res = await self._semantic.query_metric(
-                principal,
-                metrics=plan.metrics,
-                dimensions=plan.dimensions,
-                granularity=plan.granularity,
-                filters=plan.filters,
-                order_by=plan.order_by,
-                order_desc=plan.order_desc,
-                limit=plan.limit,
+            q_started = time.perf_counter()
+            with self._telemetry.start_span(
+                "mcp.tool.query_metric",
+                kind="client",
+                attributes={
+                    "mcp.tool.name": "query_metric",
+                    "mcp.replica.id": self._replica_id,
+                    "semantic.metric.names": plan.metrics,
+                    "semantic.locale": locale.value,
+                    "semantic.rls.regions": rls_regions,
+                },
+            ):
+                query_res = await self._semantic.query_metric(
+                    principal,
+                    metrics=plan.metrics,
+                    dimensions=plan.dimensions,
+                    granularity=plan.granularity,
+                    filters=plan.filters,
+                    order_by=plan.order_by,
+                    order_desc=plan.order_desc,
+                    limit=plan.limit,
+                )
+            self._telemetry.record_mcp_tool_call(
+                tool_name="query_metric",
+                status="ok",
+                replica_id=self._replica_id,
+                duration_seconds=time.perf_counter() - q_started,
             )
-            lineages = tuple(
-                [await self._semantic.explain_lineage(principal, m, locale) for m in plan.metrics]
+
+            l_started = time.perf_counter()
+            with self._telemetry.start_span(
+                "mcp.tool.explain_lineage",
+                kind="client",
+                attributes={
+                    "mcp.tool.name": "explain_lineage",
+                    "mcp.replica.id": self._replica_id,
+                    "semantic.metric.names": plan.metrics,
+                    "semantic.locale": locale.value,
+                },
+            ):
+                lineages = tuple(
+                    [await self._semantic.explain_lineage(principal, m, locale) for m in plan.metrics]
+                )
+            self._telemetry.record_mcp_tool_call(
+                tool_name="explain_lineage",
+                status="ok",
+                replica_id=self._replica_id,
+                duration_seconds=time.perf_counter() - l_started,
             )
         except (UnauthorizedMetricAccessError, UnauthorizedRegionAccessError) as exc:
+            self._telemetry.record_mcp_tool_call(
+                tool_name="query_metric",
+                status="err_403",
+                replica_id=self._replica_id,
+                duration_seconds=time.perf_counter() - started,
+            )
             draft = format_abstention_narrative(locale=locale, code=exc.code, detail=exc.message)
             return {
                 "badge": GovernanceBadge.ABSTAINED,
@@ -302,6 +359,12 @@ class GovernedAnalyticalAgent:
                 ),
             }
         except DomainError as exc:
+            self._telemetry.record_mcp_tool_call(
+                tool_name="query_metric",
+                status="err_422",
+                replica_id=self._replica_id,
+                duration_seconds=time.perf_counter() - started,
+            )
             draft = format_abstention_narrative(locale=locale, code=exc.code, detail=exc.message)
             return {
                 "badge": GovernanceBadge.ABSTAINED,
@@ -327,18 +390,32 @@ class GovernedAnalyticalAgent:
         raw_rows = list(query_res.get("rows") or [])
         sanitized_rows, inj_neutralized, _ = sanitize_untrusted_rows(raw_rows)
         compiled_sql = str(query_res.get("compiled_sql") or "")
+        canonical_draft = format_governed_narrative(
+            locale=locale,
+            specs=specs,
+            rows=sanitized_rows,
+            lineage=lineages,
+            injection_neutralized=inj_neutralized,
+        )
+        synthesis_usage: LlmUsage | None = None
         if self._draft_hook is not None:
             draft = self._draft_hook(
                 locale, GovernanceBadge.GOVERNED_METRIC, specs, sanitized_rows, lineages
             )
-        else:
-            draft = format_governed_narrative(
+        elif self._synthesizer is not None and self._synthesizer.enabled:
+            synth_res = await self._synthesizer.reformulate(
+                question=state["question"],
                 locale=locale,
+                badge=GovernanceBadge.GOVERNED_METRIC,
                 specs=specs,
                 rows=sanitized_rows,
                 lineage=lineages,
-                injection_neutralized=inj_neutralized,
+                canonical_narrative=canonical_draft,
             )
+            draft = synth_res.text
+            synthesis_usage = synth_res.usage
+        else:
+            draft = canonical_draft
         return {
             "badge": GovernanceBadge.GOVERNED_METRIC,
             "selected_specs": specs,
@@ -351,6 +428,7 @@ class GovernedAnalyticalAgent:
             "error_detail": None,
             "http_status": 200,
             "draft_narrative": draft,
+            "synthesis_usage": synthesis_usage,
             "steps": self._append_step(
                 state,
                 node="mcp_executor",
@@ -560,32 +638,69 @@ class GovernedAnalyticalAgent:
         trace_id: str | None = None,
     ) -> AgentAnswer:
         started = time.perf_counter()
-        resolved_trace_id = trace_id if trace_id else secrets.token_hex(16)
-        initial: AgentGraphState = {
-            "principal": principal,
-            "question": question,
-            "explicit_locale": locale,
-            "sandbox_sql_override": sandbox_sql,
-            "trace_id": resolved_trace_id,
-            "steps": (),
-        }
-        final_state: AgentGraphState = await self._graph.ainvoke(initial)
-        total_ms = round((time.perf_counter() - started) * 1000.0, 3)
-        specs = final_state.get("selected_specs", ())
-        return AgentAnswer(
-            question=question,
-            locale=final_state["locale"],
-            answer_text=final_state["answer_text"],
-            badge=final_state["badge"],
-            metrics_used=tuple(s.name for s in specs),
-            compiled_sql=final_state.get("compiled_sql"),
-            rows=final_state.get("rows", ()),
-            lineage=final_state.get("lineage", ()),
-            verification=final_state["verification"],
-            steps=final_state.get("steps", ()),
-            total_latency_ms=total_ms,
-            estimated_cost_eur=0.0,
-            trace_id=resolved_trace_id,
-            error_code=final_state.get("error_code"),
-            http_status=final_state.get("http_status", 200),
-        )
+        with self._telemetry.start_span(
+            "gen_ai.invoke_agent",
+            kind="internal",
+            attributes={
+                "gen_ai.operation.name": "invoke_agent",
+                "mcp.replica.id": self._replica_id,
+            },
+        ) as span:
+            otel_tid = self._telemetry.current_trace_id()
+            resolved_trace_id = trace_id or otel_tid or secrets.token_hex(16)
+            initial: AgentGraphState = {
+                "principal": principal,
+                "question": question,
+                "explicit_locale": locale,
+                "sandbox_sql_override": sandbox_sql,
+                "trace_id": resolved_trace_id,
+                "steps": (),
+            }
+            final_state: AgentGraphState = await self._graph.ainvoke(initial)
+            total_ms = round((time.perf_counter() - started) * 1000.0, 3)
+            specs = final_state.get("selected_specs", ())
+            metrics_used = tuple(s.name for s in specs)
+
+            plan_usage = final_state["plan"].llm_usage
+            synth_usage = final_state.get("synthesis_usage")
+            provider_name = plan_usage.provider if plan_usage is not None else "deterministic-stub"
+            model_name = plan_usage.model if plan_usage is not None else "deterministic-catalog-v1"
+            total_in_tok = (plan_usage.input_tokens if plan_usage else 0) + (
+                synth_usage.input_tokens if synth_usage else 0
+            )
+            total_out_tok = (plan_usage.output_tokens if plan_usage else 0) + (
+                synth_usage.output_tokens if synth_usage else 0
+            )
+            total_cost = round(
+                (plan_usage.estimated_cost_eur if plan_usage else 0.0)
+                + (synth_usage.estimated_cost_eur if synth_usage else 0.0),
+                8,
+            )
+
+            span.set_attribute("gen_ai.system", provider_name)
+            span.set_attribute("gen_ai.request.model", model_name)
+            span.set_attribute("gen_ai.usage.input_tokens", total_in_tok)
+            span.set_attribute("gen_ai.usage.output_tokens", total_out_tok)
+            span.set_attribute("gen_ai.cost.estimated_eur", total_cost)
+            span.set_attribute("semantic.governance.badge", final_state["badge"].value)
+            span.set_attribute("semantic.locale", final_state["locale"].value)
+            if metrics_used:
+                span.set_attribute("semantic.metric.names", metrics_used)
+
+            return AgentAnswer(
+                question=question,
+                locale=final_state["locale"],
+                answer_text=final_state["answer_text"],
+                badge=final_state["badge"],
+                metrics_used=metrics_used,
+                compiled_sql=final_state.get("compiled_sql"),
+                rows=final_state.get("rows", ()),
+                lineage=final_state.get("lineage", ()),
+                verification=final_state["verification"],
+                steps=final_state.get("steps", ()),
+                total_latency_ms=total_ms,
+                estimated_cost_eur=total_cost,
+                trace_id=resolved_trace_id,
+                error_code=final_state.get("error_code"),
+                http_status=final_state.get("http_status", 200),
+            )

@@ -12,6 +12,7 @@ import duckdb
 import sqlglot
 
 from pregunta_dades.adapters.semantic_catalog import MetricBinding, SemanticCatalog
+from pregunta_dades.application.ports import NoOpTelemetry, TelemetryPort
 from pregunta_dades.domain import (
     InvalidMetricQueryError,
     MetricSpec,
@@ -104,9 +105,16 @@ def validate_and_resolve_query(
 class DuckDbSemanticAdapter:
     """Executes governed semantic queries directly against immutable Gold Parquet marts."""
 
-    def __init__(self, catalog: SemanticCatalog, parquet_dir: Path) -> None:
+    def __init__(
+        self,
+        catalog: SemanticCatalog,
+        parquet_dir: Path,
+        *,
+        telemetry: TelemetryPort | None = None,
+    ) -> None:
         self._catalog = catalog
         self._parquet_dir = parquet_dir
+        self._telemetry: TelemetryPort = telemetry if telemetry is not None else NoOpTelemetry()
 
     @property
     def catalog_version(self) -> str:
@@ -254,17 +262,26 @@ class DuckDbSemanticAdapter:
         order_desc: bool = True,
         limit: int = 100,
     ) -> dict[str, Any]:
-        return await asyncio.to_thread(
-            self._query_sync,
-            principal,
-            metrics=metrics,
-            dimensions=dimensions,
-            granularity=granularity,
-            filters=filters,
-            order_by=order_by,
-            order_desc=order_desc,
-            limit=limit,
-        )
+        with self._telemetry.start_span(
+            "semantic.duckdb.query",
+            kind="client",
+            attributes={
+                "db.system": "duckdb",
+                "semantic.metric.names": metrics,
+                "semantic.rls.regions": tuple(r.value for r in principal.effective_regions()),
+            },
+        ):
+            return await asyncio.to_thread(
+                self._query_sync,
+                principal,
+                metrics=metrics,
+                dimensions=dimensions,
+                granularity=granularity,
+                filters=filters,
+                order_by=order_by,
+                order_desc=order_desc,
+                limit=limit,
+            )
 
     def _preview_dim_sync(
         self,

@@ -49,6 +49,7 @@ jobs:
           IMAGE_TAG=sha-${{ github.sha }} CLOUDFLARE_TUNNEL_TOKEN=ci_placeholder PD_CUBE_API_SECRET=ci_secret \
             docker compose -f compose.yaml -f compose.prod.yaml config >/dev/null
           docker compose -f compose.yaml -f compose.local.yaml config >/dev/null
+          docker compose -f compose.yaml -f compose.local.yaml --profile observability --profile ollama config >/dev/null
 
   docker-smoke:
     name: Multi-Stage Non-Root Docker Build, Cube Core & E2E Smoke Check
@@ -69,10 +70,12 @@ jobs:
           curl -fsS http://127.0.0.1:18084/ui/app.js | grep -q "/api/v1/ask"
           curl -fsS -X POST http://127.0.0.1:18084/api/v1/ask \
             -H "Content-Type: application/json" \
+            -H "traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" \
             -d '{"question":"Quina línia de Rodalies té més minuts de retard atribuïbles a la pluja?"}' \
-            | grep -q "GOVERNED_METRIC"
+            | grep -q "4bf92f3577b34da6a3ce929d0e0e4736"
           curl -fsS -o /dev/null -D - -X POST http://127.0.0.1:18084/mcp | grep -qi "^HTTP/.* 401"
-          curl -fsS http://127.0.0.1:18084/metrics | grep -q "pregunta_dades_agent_queries_total"
+          curl -fsS http://127.0.0.1:18084/metrics | grep -q "pregunta_dades_llm_requests_total"
+          curl -fsS http://127.0.0.1:18084/metrics | grep -q "pregunta_dades_mcp_tool_calls_total"
 
       - name: Teardown stack cleanly
         if: always()

@@ -15,6 +15,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from pregunta_dades.application.ports import NoOpTelemetry, TelemetryPort
 from pregunta_dades.domain import (
     SandboxSqlViolationError,
     Scope,
@@ -195,11 +196,13 @@ class DuckDbSandboxAdapter:
         duckdb_path: Path | None = None,
         timeout_seconds: float = 2.0,
         max_rows: int = 100,
+        telemetry: TelemetryPort | None = None,
     ) -> None:
         self._parquet_dir = parquet_dir
         self._duckdb_path = duckdb_path
         self._timeout_seconds = timeout_seconds
         self._max_rows = max_rows
+        self._telemetry: TelemetryPort = telemetry if telemetry is not None else NoOpTelemetry()
 
     def _prepare_rls_views(
         self,
@@ -270,53 +273,63 @@ class DuckDbSandboxAdapter:
         limit: int = 50,
     ) -> dict[str, Any]:
         started = time.perf_counter()
-        effective_limit = max(1, min(int(limit), self._max_rows))
-        compiled_sql, referenced_tables = validate_and_rewrite_sandbox_sql(
-            principal,
-            sql_query,
-            effective_limit=effective_limit,
-        )
-        effective_regions = [r.value for r in principal.effective_regions()]
-        if not effective_regions:
-            raise SandboxSqlViolationError("Principal has no authorized territorial regions.")
-
-        conn_holder: list[duckdb.DuckDBPyConnection] = []
-        worker_task = asyncio.create_task(
-            asyncio.to_thread(
-                self._run_query_sync,
-                conn_holder,
-                compiled_sql,
-                referenced_tables,
-                effective_regions,
+        with self._telemetry.start_span(
+            "sandbox.duckdb.select",
+            kind="client",
+            attributes={
+                "db.system": "duckdb",
+                "semantic.governance.badge": "SANDBOX_EXPLORATORY",
+            },
+        ) as span:
+            effective_limit = max(1, min(int(limit), self._max_rows))
+            compiled_sql, referenced_tables = validate_and_rewrite_sandbox_sql(
+                principal,
+                sql_query,
+                effective_limit=effective_limit,
             )
-        )
-        try:
-            col_names, raw_rows = await asyncio.wait_for(
-                asyncio.shield(worker_task),
-                timeout=self._timeout_seconds,
-            )
-        except TimeoutError as exc:
-            if conn_holder:
-                conn_holder[0].interrupt()
-            with contextlib.suppress(Exception):
-                await worker_task
-            raise SandboxSqlViolationError(
-                f"Sandbox SQL query exceeded {self._timeout_seconds:.2f}s execution timeout."
-            ) from exc
-        except duckdb.Error as exc:
-            raise SandboxSqlViolationError(f"DuckDB sandbox execution error: {exc}") from exc
+            effective_regions = [r.value for r in principal.effective_regions()]
+            if not effective_regions:
+                raise SandboxSqlViolationError("Principal has no authorized territorial regions.")
+            span.set_attribute("semantic.rls.regions", tuple(effective_regions))
+            span.set_attribute("sandbox.tables_used", referenced_tables)
 
-        rows = [
-            {col: _normalize_cell(val) for col, val in zip(col_names, raw_row, strict=True)}
-            for raw_row in raw_rows
-        ]
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
-        return {
-            "engine": "duckdb_sandbox_readonly",
-            "tables_used": list(referenced_tables),
-            "rls_regions_applied": effective_regions,
-            "compiled_sql": compiled_sql,
-            "row_count": len(rows),
-            "rows": rows,
-            "latency_ms": elapsed_ms,
-        }
+            conn_holder: list[duckdb.DuckDBPyConnection] = []
+            worker_task = asyncio.create_task(
+                asyncio.to_thread(
+                    self._run_query_sync,
+                    conn_holder,
+                    compiled_sql,
+                    referenced_tables,
+                    effective_regions,
+                )
+            )
+            try:
+                col_names, raw_rows = await asyncio.wait_for(
+                    asyncio.shield(worker_task),
+                    timeout=self._timeout_seconds,
+                )
+            except TimeoutError as exc:
+                if conn_holder:
+                    conn_holder[0].interrupt()
+                with contextlib.suppress(Exception):
+                    await worker_task
+                raise SandboxSqlViolationError(
+                    f"Sandbox SQL query exceeded {self._timeout_seconds:.2f}s execution timeout."
+                ) from exc
+            except duckdb.Error as exc:
+                raise SandboxSqlViolationError(f"DuckDB sandbox execution error: {exc}") from exc
+
+            rows = [
+                {col: _normalize_cell(val) for col, val in zip(col_names, raw_row, strict=True)}
+                for raw_row in raw_rows
+            ]
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
+            return {
+                "engine": "duckdb_sandbox_readonly",
+                "tables_used": list(referenced_tables),
+                "rls_regions_applied": effective_regions,
+                "compiled_sql": compiled_sql,
+                "row_count": len(rows),
+                "rows": rows,
+                "latency_ms": elapsed_ms,
+            }

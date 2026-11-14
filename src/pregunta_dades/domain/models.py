@@ -204,6 +204,27 @@ class QueryRoute(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class LlmUsage:
+    """Token, FinOps EUR cost, cache, and fallback metadata of a single LLM invocation."""
+
+    provider: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    estimated_cost_eur: float = 0.0
+    cache_status: str = "bypass"
+    fallback_used: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class NarrativeSynthesisResult:
+    """Draft analytical prose produced by an LLM reformulator before deterministic verification."""
+
+    text: str
+    usage: LlmUsage
+
+
+@dataclass(frozen=True, slots=True)
 class QueryPlan:
     """Structured execution plan produced by the planner node."""
 
@@ -220,6 +241,7 @@ class QueryPlan:
     abstention_code: str | None = None
     abstention_reason: str | None = None
     http_status: int = 200
+    llm_usage: LlmUsage | None = None
 
 
 @dataclass(frozen=True, slots=True)

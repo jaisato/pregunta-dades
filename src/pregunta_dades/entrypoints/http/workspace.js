@@ -336,7 +336,7 @@
     [
       `Locale: ${data.locale}`,
       `Latency: ${data.total_latency_ms} ms`,
-      `Est. Cost: €${Number(data.estimated_cost_eur || 0).toFixed(4)}`,
+      `Est. Cost: €${Number(data.estimated_cost_eur || 0).toFixed(6)}`,
       `Replica: ${data.replica || "-"}`,
       `Trace: ${data.trace_id || "-"}`
     ].forEach((item) => {
@@ -344,6 +344,21 @@
       span.textContent = item;
       elTelemetry.appendChild(span);
     });
+  }
+
+  function buildW3CTraceparent() {
+    const bytes = new Uint8Array(24);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < bytes.length; i += 1) {
+        bytes[i] = Math.floor(Math.random() * 256);
+      }
+    }
+    if (bytes.slice(0, 16).every((b) => b === 0)) bytes[0] = 1;
+    if (bytes.slice(16, 24).every((b) => b === 0)) bytes[16] = 1;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `00-${hex.slice(0, 32)}-${hex.slice(32, 48)}-01`;
   }
 
   document.querySelectorAll("[data-lang-switch]").forEach((link) => {
@@ -387,7 +402,8 @@
       const tokenInfo = await resolveBearerToken(role);
       const headers = {
         "Content-Type": "application/json",
-        "Accept-Language": currentLang
+        "Accept-Language": currentLang,
+        "traceparent": buildW3CTraceparent()
       };
       if (tokenInfo && tokenInfo.access_token) {
         headers["Authorization"] = `Bearer ${tokenInfo.access_token}`;

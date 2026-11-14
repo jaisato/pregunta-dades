@@ -10,6 +10,7 @@ import jwt
 
 from pregunta_dades.adapters.duckdb_semantic import validate_and_resolve_query
 from pregunta_dades.adapters.semantic_catalog import SemanticCatalog
+from pregunta_dades.application.ports import NoOpTelemetry, TelemetryPort
 from pregunta_dades.domain import (
     InvalidMetricQueryError,
     MetricSpec,
@@ -29,6 +30,7 @@ class CubeSemanticAdapter:
         cube_api_url: str,
         cube_api_secret: str,
         http_client: httpx.AsyncClient | None = None,
+        telemetry: TelemetryPort | None = None,
     ) -> None:
         if not cube_api_secret.strip():
             raise ValueError("PD_CUBE_API_SECRET must not be empty when CubeSemanticAdapter is enabled.")
@@ -36,6 +38,7 @@ class CubeSemanticAdapter:
         self._base_url = cube_api_url.rstrip("/")
         self._api_secret = cube_api_secret
         self._client = http_client
+        self._telemetry: TelemetryPort = telemetry if telemetry is not None else NoOpTelemetry()
 
     @property
     def catalog_version(self) -> str:
@@ -67,18 +70,26 @@ class CubeSemanticAdapter:
 
     async def _post_cube(self, path: str, token: str, query_obj: dict[str, Any]) -> dict[str, Any]:
         headers = {"Authorization": token}
+        tp = self._telemetry.current_traceparent()
+        if tp:
+            headers["traceparent"] = tp
         body = {"query": query_obj}
-        if self._client is not None:
-            resp = await self._client.post(f"{self._base_url}{path}", json=body, headers=headers)
-        else:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.post(f"{self._base_url}{path}", json=body, headers=headers)
-        if resp.status_code >= 400:
-            raise InvalidMetricQueryError(
-                f"Cube Core rejected query ({resp.status_code}): {resp.text[:240]}"
-            )
-        parsed: dict[str, Any] = resp.json()
-        return parsed
+        with self._telemetry.start_span(
+            f"cube.rest{path}",
+            kind="client",
+            attributes={"db.system": "cube", "http.route": path},
+        ):
+            if self._client is not None:
+                resp = await self._client.post(f"{self._base_url}{path}", json=body, headers=headers)
+            else:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    resp = await client.post(f"{self._base_url}{path}", json=body, headers=headers)
+            if resp.status_code >= 400:
+                raise InvalidMetricQueryError(
+                    f"Cube Core rejected query ({resp.status_code}): {resp.text[:240]}"
+                )
+            parsed: dict[str, Any] = resp.json()
+            return parsed
 
     async def query_metric(
         self,

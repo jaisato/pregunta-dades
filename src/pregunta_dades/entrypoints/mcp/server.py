@@ -28,7 +28,7 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 
 from pregunta_dades import __version__
-from pregunta_dades.application.ports import OAuthTokenPort
+from pregunta_dades.application.ports import NoOpTelemetry, OAuthTokenPort, TelemetryPort
 from pregunta_dades.application.semantic import SemanticQueryService
 from pregunta_dades.domain.models import Locale, SecurityPrincipal
 from pregunta_dades.entrypoints.mcp.auth import (
@@ -63,9 +63,12 @@ def build_mcp_server(
     *,
     default_locale: Locale = Locale.CA,
     fallback_principal: SecurityPrincipal | None = None,
+    telemetry: TelemetryPort | None = None,
+    replica_id: str = "mcp-1",
 ) -> Server[Any]:
     """Create the low-level stateless MCP 2026-07-28 server bound to `SemanticQueryService`."""
     tools_list = build_tool_definitions()
+    tel: TelemetryPort = telemetry if telemetry is not None else NoOpTelemetry()
 
     async def on_list_tools(
         _ctx: ServerRequestContext[Any], _params: PaginatedRequestParams | None
@@ -83,6 +86,8 @@ def build_mcp_server(
             call_ctx,
             params.name,
             params.arguments,
+            telemetry=tel,
+            replica_id=replica_id,
         )
 
     async def on_list_resources(

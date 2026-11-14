@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, Protocol
 
 from pregunta_dades.domain.models import (
     AgentAnswer,
     ComponentHealth,
+    GovernanceBadge,
     LineageGraph,
+    LlmUsage,
     Locale,
     MetricSpec,
+    NarrativeSynthesisResult,
     QueryPlan,
     SecurityPrincipal,
 )
+
+SpanAttributeValue = str | int | float | bool | Sequence[str]
 
 
 class ReadinessProbe(Protocol):
@@ -124,3 +131,119 @@ class AnalyticalAgentPort(Protocol):
         sandbox_sql: str | None = None,
         trace_id: str | None = None,
     ) -> AgentAnswer: ...
+
+
+class NarrativeSynthesizerPort(Protocol):
+    """Port for optional bilingual (ca/es/en) LLM prose reformulation prior to verification."""
+
+    @property
+    def enabled(self) -> bool: ...
+
+    async def reformulate(
+        self,
+        *,
+        question: str,
+        locale: Locale,
+        badge: GovernanceBadge,
+        specs: tuple[MetricSpec, ...],
+        rows: tuple[dict[str, Any], ...],
+        lineage: tuple[LineageGraph, ...],
+        canonical_narrative: str,
+    ) -> NarrativeSynthesisResult: ...
+
+
+class SpanHandle(Protocol):
+    """Port handle for annotating an active telemetry span with PII-scrubbed attributes."""
+
+    def set_attribute(self, key: str, value: SpanAttributeValue) -> None: ...
+
+    def record_error(self, code: str, message: str) -> None: ...
+
+
+class TelemetryPort(Protocol):
+    """Port for OpenTelemetry GenAI distributed tracing and Prometheus LLMOps metrics."""
+
+    def start_span(
+        self,
+        name: str,
+        *,
+        kind: str = "internal",
+        attributes: Mapping[str, SpanAttributeValue] | None = None,
+        traceparent: str | None = None,
+    ) -> AbstractContextManager[SpanHandle]: ...
+
+    def current_traceparent(self) -> str | None: ...
+
+    def current_trace_id(self) -> str | None: ...
+
+    def record_llm_call(
+        self,
+        usage: LlmUsage,
+        *,
+        operation: str,
+        status: str,
+        duration_seconds: float,
+    ) -> None: ...
+
+    def record_mcp_tool_call(
+        self,
+        *,
+        tool_name: str,
+        status: str,
+        replica_id: str,
+        duration_seconds: float,
+    ) -> None: ...
+
+
+class NoOpSpanHandle:
+    """Zero-overhead span handle used when telemetry is not wired."""
+
+    def set_attribute(self, key: str, value: SpanAttributeValue) -> None:
+        del key, value
+
+    def record_error(self, code: str, message: str) -> None:
+        del code, message
+
+
+class NoOpTelemetry:
+    """Default no-op TelemetryPort implementation preserving test isolation."""
+
+    _HANDLE = NoOpSpanHandle()
+
+    @contextmanager
+    def start_span(
+        self,
+        name: str,
+        *,
+        kind: str = "internal",
+        attributes: Mapping[str, SpanAttributeValue] | None = None,
+        traceparent: str | None = None,
+    ) -> Iterator[SpanHandle]:
+        del name, kind, attributes, traceparent
+        yield self._HANDLE
+
+    def current_traceparent(self) -> str | None:
+        return None
+
+    def current_trace_id(self) -> str | None:
+        return None
+
+    def record_llm_call(
+        self,
+        usage: LlmUsage,
+        *,
+        operation: str,
+        status: str,
+        duration_seconds: float,
+    ) -> None:
+        del usage, operation, status, duration_seconds
+
+    def record_mcp_tool_call(
+        self,
+        *,
+        tool_name: str,
+        status: str,
+        replica_id: str,
+        duration_seconds: float,
+    ) -> None:
+        del tool_name, status, replica_id, duration_seconds

@@ -1,17 +1,26 @@
-"""FastAPI HTTP entrypoint: liveness, readiness, Prometheus metrics, and trilingual status UI."""
+"""FastAPI HTTP entrypoint: probes, Prometheus, OAuth 2.1 RFC 9728 metadata, and stateless MCP `/mcp`."""
 
 from __future__ import annotations
 
 import html
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
+from pydantic import BaseModel, Field
+from starlette.applications import Starlette
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from pregunta_dades.application.health import SystemHealthService
+from pregunta_dades.application.ports import OAuthTokenPort
+from pregunta_dades.application.semantic import SemanticQueryService, resolve_role_principal
+from pregunta_dades.domain.errors import DomainError
 from pregunta_dades.domain.models import Locale, LocalizedText
+from pregunta_dades.entrypoints.mcp.auth import extract_trace_id
+from pregunta_dades.entrypoints.mcp.server import build_mcp_http_app, build_mcp_server
 
 _PAGE_TITLE = LocalizedText(
     ca="Pregunta-li a les dades — Agent analític governat (Semantic Layer + MCP)",
@@ -21,27 +30,52 @@ _PAGE_TITLE = LocalizedText(
 
 _PAGE_SUBTITLE = LocalizedText(
     ca=(
-        "Fase 1 activa: Capa Semàntica governada (dbt-duckdb Gold + Cube Core), "
-        "25 mètriques bilingües amb seguretat RLS/CLS i llinatge complet."
+        "Fase 2 activa: Servidor MCP remot i stateless (2026-07-28), OAuth 2.1 RS256 JWKS, "
+        "caché ETag/304 i Capa Semàntica governada (dbt-duckdb Gold + Cube Core)."
     ),
     es=(
-        "Fase 1 activa: Capa Semántica gobernada (dbt-duckdb Gold + Cube Core), "
-        "25 métricas bilingües con seguridad RLS/CLS y linaje completo."
+        "Fase 2 activa: Servidor MCP remoto y stateless (2026-07-28), OAuth 2.1 RS256 JWKS, "
+        "caché ETag/304 y Capa Semántica gobernada (dbt-duckdb Gold + Cube Core)."
     ),
     en=(
-        "Phase 1 active: Governed Semantic Layer (dbt-duckdb Gold + Cube Core), "
-        "25 trilingual metrics with RLS/CLS enforcement and end-to-end lineage."
+        "Phase 2 active: Remote stateless MCP server (2026-07-28), OAuth 2.1 RS256 JWKS, "
+        "ETag/304 list caching, and Governed Semantic Layer (dbt-duckdb Gold + Cube Core)."
     ),
 )
+
+_SUPPORTED_OAUTH_SCOPES = ("metrics:read", "lineage:read", "metrics:finance", "sql:sandbox")
+
+
+class DemoTokenRequest(BaseModel):
+    """Request payload for local/CI OAuth 2.1 RS256 demo token issuance."""
+
+    role: str = Field(default="public_analyst", min_length=1, max_length=64)
+    ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+
+
+def _merge_headers(
+    headers: list[tuple[bytes, bytes]], extra: list[tuple[bytes, bytes]]
+) -> list[tuple[bytes, bytes]]:
+    existing = {k.lower() for k, _ in headers}
+    merged = list(headers)
+    for k, v in extra:
+        if k.lower() not in existing:
+            merged.append((k, v))
+    return merged
 
 
 def build_http_app(
     health_service: SystemHealthService,
     *,
+    semantic_service: SemanticQueryService | None = None,
+    oauth_port: OAuthTokenPort | None = None,
+    mcp_public_url: str = "http://127.0.0.1:18084/mcp",
+    replica_id: str = "mcp-1",
+    mcp_allowed_hosts: Sequence[str] = ("*",),
     default_locale: Locale = Locale.CA,
     registry: CollectorRegistry | None = None,
 ) -> FastAPI:
-    """Create the FastAPI application wired to pure application services."""
+    """Create the FastAPI application wired to health, OAuth 2.1 metadata, and stateless MCP `/mcp`."""
     prom_registry = registry if registry is not None else CollectorRegistry()
     http_requests_total = Counter(
         "pregunta_dades_http_requests_total",
@@ -55,6 +89,39 @@ def build_http_app(
         labelnames=("method", "path"),
         registry=prom_registry,
     )
+    mcp_requests_total = Counter(
+        "pregunta_dades_mcp_requests_total",
+        "Total stateless MCP HTTP requests handled per replica",
+        labelnames=("replica", "status"),
+        registry=prom_registry,
+    )
+
+    def _create_mcp_starlette() -> Starlette | None:
+        if semantic_service is None or oauth_port is None:
+            return None
+        mcp_srv = build_mcp_server(semantic_service, default_locale=default_locale)
+        return build_mcp_http_app(
+            mcp_srv,
+            semantic_service,
+            oauth_port,
+            mcp_public_url=mcp_public_url,
+            default_locale=default_locale,
+            replica_id=replica_id,
+            allowed_hosts=mcp_allowed_hosts,
+        )
+
+    @asynccontextmanager
+    async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        mcp_app = _create_mcp_starlette()
+        if mcp_app is None:
+            yield
+            return
+        app_instance.state.mcp_http_app = mcp_app
+        try:
+            async with mcp_app.router.lifespan_context(mcp_app):
+                yield
+        finally:
+            app_instance.state.mcp_http_app = None
 
     liveness_meta = health_service.liveness()
     app = FastAPI(
@@ -62,35 +129,82 @@ def build_http_app(
         version=liveness_meta["version"],
         docs_url="/docs",
         redoc_url=None,
+        lifespan=lifespan,
     )
 
-    @app.middleware("http")
-    async def security_and_metrics_middleware(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        started = time.perf_counter()
-        response = await call_next(request)
-        elapsed = time.perf_counter() - started
+    class _HttpGatewayMiddleware:
+        """Pure ASGI gateway for `/mcp` delegation, security headers, trace IDs, and Prometheus metrics."""
 
-        route_path = request.url.path
-        http_requests_total.labels(
-            method=request.method,
-            path=route_path,
-            status=str(response.status_code),
-        ).inc()
-        http_request_duration_seconds.labels(method=request.method, path=route_path).observe(elapsed)
+        def __init__(self, inner: ASGIApp) -> None:
+            self._inner = inner
 
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
-        )
-        return response
+        async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+            if scope["type"] != "http":
+                await self._inner(scope, receive, send)
+                return
+
+            started = time.perf_counter()
+            method = str(scope.get("method") or "GET")
+            raw_path = str(scope.get("path") or "/")
+            is_mcp = (
+                raw_path in ("/mcp", "/mcp/") and semantic_service is not None and oauth_port is not None
+            )
+            metric_path = "/mcp" if is_mcp else raw_path
+
+            raw_tp = next(
+                (v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == b"traceparent"),
+                None,
+            )
+            trace_id = extract_trace_id(raw_tp)
+            status_code = 500
+
+            async def wrapped_send(message: Message) -> None:
+                nonlocal status_code
+                if message["type"] == "http.response.start":
+                    status_code = int(message.get("status", 200))
+                    headers = _merge_headers(
+                        list(message.get("headers") or []),
+                        [
+                            (b"x-content-type-options", b"nosniff"),
+                            (b"x-frame-options", b"DENY"),
+                            (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                            (
+                                b"content-security-policy",
+                                (
+                                    b"default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                    b"frame-ancestors 'none'"
+                                ),
+                            ),
+                            (b"x-mcp-replica", replica_id.encode("latin-1")),
+                            (b"x-trace-id", trace_id.encode("ascii")),
+                        ],
+                    )
+                    message = {**message, "headers": headers}
+                await send(message)
+
+            if is_mcp:
+                mcp_scope = {**scope, "path": "/mcp"}
+                active_mcp: Starlette | None = getattr(app.state, "mcp_http_app", None)
+                if active_mcp is not None:
+                    await active_mcp(mcp_scope, receive, wrapped_send)
+                else:
+                    ephemeral_mcp = _create_mcp_starlette()
+                    assert ephemeral_mcp is not None  # noqa: S101
+                    async with ephemeral_mcp.router.lifespan_context(ephemeral_mcp):
+                        await ephemeral_mcp(mcp_scope, receive, wrapped_send)
+                mcp_requests_total.labels(replica=replica_id, status=str(status_code)).inc()
+            else:
+                await self._inner(scope, receive, wrapped_send)
+
+            elapsed = time.perf_counter() - started
+            http_requests_total.labels(method=method, path=metric_path, status=str(status_code)).inc()
+            http_request_duration_seconds.labels(method=method, path=metric_path).observe(elapsed)
+
+    app.add_middleware(_HttpGatewayMiddleware)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return health_service.liveness()
+        return {**health_service.liveness(), "replica": replica_id}
 
     @app.get("/ready")
     async def ready() -> JSONResponse:
@@ -101,6 +215,7 @@ def build_http_app(
             "version": report.version,
             "environment": report.environment,
             "phase": report.phase,
+            "replica": replica_id,
             "components": [
                 {
                     "name": comp.name,
@@ -117,6 +232,62 @@ def build_http_app(
     @app.get("/metrics")
     async def metrics() -> Response:
         return Response(content=generate_latest(prom_registry), media_type=CONTENT_TYPE_LATEST)
+
+    if oauth_port is not None:
+        _oauth = oauth_port
+
+        def _protected_resource_doc() -> dict[str, object]:
+            return {
+                "resource": mcp_public_url.rstrip("/"),
+                "authorization_servers": [_oauth.issuer_url],
+                "jwks_uri": f"{_oauth.issuer_url}/.well-known/jwks.json",
+                "scopes_supported": list(_SUPPORTED_OAUTH_SCOPES),
+                "bearer_methods_supported": ["header"],
+                "resource_name": "Pregunta-li a les dades — Governed Semantic Layer MCP (2026-07-28)",
+            }
+
+        @app.get("/.well-known/oauth-protected-resource")
+        async def oauth_protected_resource_root() -> dict[str, object]:
+            return _protected_resource_doc()
+
+        @app.get("/.well-known/oauth-protected-resource/mcp")
+        async def oauth_protected_resource_mcp() -> dict[str, object]:
+            return _protected_resource_doc()
+
+        @app.get("/.well-known/jwks.json")
+        async def oauth_jwks() -> dict[str, object]:
+            return _oauth.jwks_document()
+
+        @app.post("/oauth/demo-token")
+        async def oauth_demo_token(payload: DemoTokenRequest) -> JSONResponse:
+            if not _oauth.dev_issuer_enabled:
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "error": "dev_issuer_disabled",
+                        "message": "Local OAuth 2.1 demo token issuer is disabled in production.",
+                    },
+                )
+            try:
+                principal = resolve_role_principal(payload.role)
+                token = _oauth.mint_token(principal, ttl_seconds=payload.ttl_seconds)
+            except DomainError as exc:
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": exc.code, "message": exc.message},
+                )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "access_token": token,
+                    "token_type": "Bearer",
+                    "expires_in": payload.ttl_seconds,
+                    "scope": " ".join(sorted(s.value for s in principal.scopes)),
+                    "tenant_id": principal.tenant_id,
+                    "allowed_regions": sorted(r.value for r in principal.allowed_regions),
+                    "resource": _oauth.resource_audience,
+                },
+            )
 
     @app.get("/", response_class=HTMLResponse)
     async def index(
@@ -170,7 +341,7 @@ def build_http_app(
   <header>
     <div>
       <strong>pregunta-dades</strong> · <code>v{html.escape(report.version)}</code>
-      <span class="badge">{status_badge} · {html.escape(report.phase)}</span>
+      <span class="badge">{status_badge} · {html.escape(report.phase)} · {html.escape(replica_id)}</span>
     </div>
     <nav aria-label="Language selector">
       <a href="/?lang=ca">Català</a>
@@ -183,6 +354,9 @@ def build_http_app(
     <p>{subtitle}</p>
     <p>
       Environment: <code>{html.escape(report.environment)}</code> ·
+      Replica: <code>{html.escape(replica_id)}</code> ·
+      MCP: <code>POST /mcp</code> ·
+      OAuth Metadata: <a href="/.well-known/oauth-protected-resource"><code>RFC 9728</code></a> ·
       API Docs: <a href="/docs"><code>/docs</code></a> ·
       Readiness: <a href="/ready"><code>/ready</code></a>
     </p>

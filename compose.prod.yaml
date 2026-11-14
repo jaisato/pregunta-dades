@@ -30,7 +30,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=128m,noexec,nosuid,nodev
-    mem_limit: 512m
+    mem_limit: 384m
 
   cube:
     <<: *prod-hardening
@@ -46,11 +46,30 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid,nodev
-    mem_limit: 512m
+    mem_limit: 384m
     environment:
       PD_APP_ENV: production
+      PD_REPLICA_ID: mcp-1
       PD_PUBLIC_BASE_URL: https://pregunta-dades.jasato.com
       PD_MCP_PUBLIC_URL: https://pregunta-dades.jasato.com/mcp
+      PD_OAUTH_ISSUER_URL: ${PD_OAUTH_ISSUER_URL:-https://pregunta-dades.jasato.com}
+      PD_OAUTH_JWKS_URL: ${PD_OAUTH_JWKS_URL:-}
+      PD_CUBE_API_SECRET: ${PD_CUBE_API_SECRET:?PD_CUBE_API_SECRET is required in .env.prod}
+
+  app-replica:
+    <<: *prod-hardening
+    image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:?IMAGE_TAG digest or tag is required}
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    mem_limit: 384m
+    environment:
+      PD_APP_ENV: production
+      PD_REPLICA_ID: mcp-2
+      PD_PUBLIC_BASE_URL: https://pregunta-dades.jasato.com
+      PD_MCP_PUBLIC_URL: https://pregunta-dades.jasato.com/mcp
+      PD_OAUTH_ISSUER_URL: ${PD_OAUTH_ISSUER_URL:-https://pregunta-dades.jasato.com}
+      PD_OAUTH_JWKS_URL: ${PD_OAUTH_JWKS_URL:-}
       PD_CUBE_API_SECRET: ${PD_CUBE_API_SECRET:?PD_CUBE_API_SECRET is required in .env.prod}
 
   caddy:

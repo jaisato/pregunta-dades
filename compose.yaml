@@ -1,5 +1,36 @@
 name: pregunta-dades
 
+x-app-env: &app-common-env
+  PD_APP_ENV: ${PD_APP_ENV:-local}
+  PD_PUBLIC_BASE_URL: ${PD_PUBLIC_BASE_URL:-http://127.0.0.1:18084}
+  PD_DEFAULT_LOCALE: ${PD_DEFAULT_LOCALE:-ca}
+  PD_DUCKDB_PATH: /data/warehouse/pregunta_dades.duckdb
+  PD_SEMANTIC_CATALOG_PATH: /app/semantic/catalog_i18n.yaml
+  PD_SEMANTIC_BACKEND: ${PD_SEMANTIC_BACKEND:-cube}
+  PD_CUBE_API_URL: ${PD_CUBE_API_URL:-http://cube:4000/cubejs-api/v1}
+  PD_CUBE_API_SECRET: ${PD_CUBE_API_SECRET:-local-dev-cube-secret-change-in-prod-32b}
+  PD_MCP_PUBLIC_URL: ${PD_MCP_PUBLIC_URL:-http://127.0.0.1:18084/mcp}
+  PD_OAUTH_ISSUER_URL: ${PD_OAUTH_ISSUER_URL:-http://127.0.0.1:18084}
+  PD_OAUTH_JWKS_URL: ${PD_OAUTH_JWKS_URL:-}
+  PD_OAUTH_DEV_RSA_PRIVATE_KEY_B64: ${PD_OAUTH_DEV_RSA_PRIVATE_KEY_B64:-}
+  PD_LLM_PROVIDER: ${PD_LLM_PROVIDER:-deterministic-stub}
+  PD_LLM_BASE_URL: ${PD_LLM_BASE_URL:-http://127.0.0.1:11434/v1}
+  PD_OTEL_SERVICE_NAME: ${PD_OTEL_SERVICE_NAME:-pregunta-dades}
+  PD_OTEL_EXPORTER_OTLP_ENDPOINT: ${PD_OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+x-app-healthcheck: &app-healthcheck
+  test:
+    [
+      "CMD",
+      "python",
+      "-c",
+      "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()",
+    ]
+  interval: 10s
+  timeout: 3s
+  retries: 5
+  start_period: 5s
+
 services:
   warehouse-init:
     image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:-local}
@@ -51,40 +82,36 @@ services:
       cube:
         condition: service_healthy
     environment:
-      PD_APP_ENV: ${PD_APP_ENV:-local}
-      PD_PUBLIC_BASE_URL: ${PD_PUBLIC_BASE_URL:-http://127.0.0.1:18084}
-      PD_DEFAULT_LOCALE: ${PD_DEFAULT_LOCALE:-ca}
-      PD_DUCKDB_PATH: /data/warehouse/pregunta_dades.duckdb
-      PD_SEMANTIC_CATALOG_PATH: /app/semantic/catalog_i18n.yaml
-      PD_SEMANTIC_BACKEND: ${PD_SEMANTIC_BACKEND:-cube}
-      PD_CUBE_API_URL: ${PD_CUBE_API_URL:-http://cube:4000/cubejs-api/v1}
-      PD_CUBE_API_SECRET: ${PD_CUBE_API_SECRET:-local-dev-cube-secret-change-in-prod-32b}
-      PD_MCP_PUBLIC_URL: ${PD_MCP_PUBLIC_URL:-http://127.0.0.1:18084/mcp}
-      PD_LLM_PROVIDER: ${PD_LLM_PROVIDER:-deterministic-stub}
-      PD_LLM_BASE_URL: ${PD_LLM_BASE_URL:-http://127.0.0.1:11434/v1}
-      PD_OTEL_SERVICE_NAME: ${PD_OTEL_SERVICE_NAME:-pregunta-dades}
-      PD_OTEL_EXPORTER_OTLP_ENDPOINT: ${PD_OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      <<: *app-common-env
+      PD_REPLICA_ID: mcp-1
     volumes:
       - pd_warehouse:/data/warehouse:ro
     networks:
       - pd_internal
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()",
-        ]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 5s
+    healthcheck: *app-healthcheck
+
+  app-replica:
+    image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:-local}
+    depends_on:
+      warehouse-init:
+        condition: service_completed_successfully
+      cube:
+        condition: service_healthy
+    environment:
+      <<: *app-common-env
+      PD_REPLICA_ID: mcp-2
+    volumes:
+      - pd_warehouse:/data/warehouse:ro
+    networks:
+      - pd_internal
+    healthcheck: *app-healthcheck
 
   caddy:
     image: caddy:2.9.1-alpine
     depends_on:
       app:
+        condition: service_healthy
+      app-replica:
         condition: service_healthy
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro

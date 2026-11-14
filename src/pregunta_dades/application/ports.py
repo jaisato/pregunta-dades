@@ -22,6 +22,25 @@ class ReadinessProbe(Protocol):
     async def check(self) -> ComponentHealth: ...
 
 
+class OAuthTokenPort(Protocol):
+    """Port for OAuth 2.1 Resource Server RS256 JWKS verification and dev/demo token issuance."""
+
+    @property
+    def issuer_url(self) -> str: ...
+
+    @property
+    def resource_audience(self) -> str: ...
+
+    @property
+    def dev_issuer_enabled(self) -> bool: ...
+
+    def jwks_document(self) -> dict[str, Any]: ...
+
+    def mint_token(self, principal: SecurityPrincipal, *, ttl_seconds: int = 3600) -> str: ...
+
+    async def verify_access_token(self, token: str) -> SecurityPrincipal | None: ...
+
+
 class SemanticLayerPort(Protocol):
     """Port for querying governed metrics with RLS/CLS enforcement."""
 

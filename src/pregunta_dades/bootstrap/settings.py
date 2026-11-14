@@ -30,9 +30,28 @@ class Settings(BaseSettings):
     cube_api_url: str = "http://cube:4000/cubejs-api/v1"
     cube_api_secret: str = ""
     mcp_public_url: str = "http://127.0.0.1:18084/mcp"
+    replica_id: str = "mcp-1"
+    oauth_issuer_url: str = ""
+    oauth_jwks_url: str = ""
+    oauth_dev_issuer_enabled: bool | None = None
+    oauth_dev_rsa_private_key_b64: str = ""
+    mcp_allowed_hosts: tuple[str, ...] = ("*",)
     llm_provider: Literal["deterministic-stub", "inferagate", "gemini", "alia-40b", "ollama"] = (
         "deterministic-stub"
     )
     llm_base_url: str = "http://127.0.0.1:11434/v1"
     otel_service_name: str = "pregunta-dades"
     otel_exporter_otlp_endpoint: str = ""
+
+    @property
+    def effective_oauth_issuer_url(self) -> str:
+        """Return configured OAuth 2.1 issuer URL or fall back to `public_base_url`."""
+        configured = self.oauth_issuer_url.strip()
+        return configured.rstrip("/") if configured else self.public_base_url.rstrip("/")
+
+    @property
+    def effective_dev_issuer_enabled(self) -> bool:
+        """Enable local RS256 demo token minting only outside `production` unless overridden."""
+        if self.oauth_dev_issuer_enabled is not None:
+            return self.oauth_dev_issuer_enabled
+        return self.app_env != "production"

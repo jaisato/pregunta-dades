@@ -24,3 +24,10 @@ else
   done < "${ENV_EXAMPLE}"
   echo "[bootstrap] Verified ${ENV_LOCAL} (mode 0600)."
 fi
+
+# Ensure both stateless MCP replicas (mcp-1, mcp-2) share one local RS256 keypair
+if grep -qE "^PD_OAUTH_DEV_RSA_PRIVATE_KEY_B64=$" "${ENV_LOCAL}"; then
+  rsa_b64="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | base64 | tr -d '\n')"
+  sed -i "s|^PD_OAUTH_DEV_RSA_PRIVATE_KEY_B64=$|PD_OAUTH_DEV_RSA_PRIVATE_KEY_B64=${rsa_b64}|" "${ENV_LOCAL}"
+  echo "[bootstrap] Generated shared local RS256 keypair in ${ENV_LOCAL}."
+fi

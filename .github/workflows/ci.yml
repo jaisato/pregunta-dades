@@ -62,9 +62,11 @@ jobs:
           make bootstrap
           docker compose -f compose.yaml -f compose.local.yaml --env-file .env.local up -d --build
 
-      - name: Verify Caddy proxy, readiness & Prometheus metrics on loopback
+      - name: Verify Caddy round-robin across mcp-1/mcp-2, OAuth RFC 9728 & Prometheus metrics
         run: |
           make local-check
+          curl -fsS http://127.0.0.1:18084/.well-known/oauth-protected-resource | grep -q "metrics:read"
+          curl -fsS -o /dev/null -D - -X POST http://127.0.0.1:18084/mcp | grep -qi "^HTTP/.* 401"
           curl -fsS http://127.0.0.1:18084/metrics | grep -q "pregunta_dades_http_requests_total"
 
       - name: Teardown stack cleanly

@@ -3,17 +3,17 @@
 [![CI](https://github.com/jaisato/pregunta-dades/actions/workflows/ci.yml/badge.svg)](https://github.com/jaisato/pregunta-dades/actions/workflows/ci.yml)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Semantic Layer: dbt + Cube](https://img.shields.io/badge/Semantic_Layer-dbt--duckdb_%2B_Cube_Core-FF694B)](semantic/catalog_i18n.yaml)
-[![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28_Stateless-0A66C2)](docs/plan.md)
+[![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28_Stateless-0A66C2)](docs/mcp-2026-07-28.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 Agente de datos analítico bilingüe (**catalán / español**, con soporte en inglés) diseñado para eliminar la alucinación de métricas de negocio consultando exclusivamente un **Semantic Layer gobernado** (`dbt-duckdb` + `Cube Core` Apache 2.0) mediante un **servidor MCP remoto y *stateless*** (especificación **`2026-07-28`**), con autorización OAuth 2.1 a nivel de fila y columna (RLS/CLS), trazabilidad OpenTelemetry y despliegue aislado en **Hetzner VPS + Cloudflare Zero Trust (`pregunta-dades.jasato.com`)**.
 
-> **Estado actual de implementación: Fases 0 y 1 verificadas.**
-> Fundación hexagonal + marts Gold `dbt-duckdb` (83/83 pasos en verde: 9 modelos Gold, 61 *data tests*, 1 *unit test*) + `Cube Core` (`cube.js` con RLS/CLS) + catálogo declarativo trilingüe de **25 métricas gobernadas** + linaje extremo a extremo (`manifest.json`). El servidor MCP `2026-07-28` (Fase 2), el grafo gobernado `LangGraph` + UI analítica (Fase 3), la instrumentación LLM/OTel (Fase 4), el *golden set* de 300 preguntas (Fase 5) y el despliegue remoto en Hetzner/Cloudflare (Fase 6) continúan según [`docs/plan.md`](docs/plan.md).
+> **Estado actual de implementación: Fases 0, 1 y 2 verificadas.**
+> Fundación hexagonal + marts Gold `dbt-duckdb` (83/83 pasos en verde: 9 modelos Gold, 61 *data tests*, 1 *unit test*) + `Cube Core` (`cube.js` con RLS/CLS) + catálogo declarativo trilingüe de **25 métricas gobernadas** + **servidor MCP `2026-07-28` remoto y *stateless*** (`POST /mcp`, multi-réplica `mcp-1`/`mcp-2` tras Caddy `round_robin`, OAuth 2.1 RS256 JWKS + RFC 9728, caché `ETag`/`304 Not Modified` y pistas `SEP-2549`). El grafo gobernado `LangGraph` + UI analítica (Fase 3), la instrumentación LLM/OTel (Fase 4), el *golden set* de 300 preguntas (Fase 5) y el despliegue remoto en Hetzner/Cloudflare (Fase 6) continúan según [`docs/plan.md`](docs/plan.md).
 
 ---
 
-## Arquitectura Hexagonal y Capa Semántica Gobernada (Fases 0–1)
+## Arquitectura Hexagonal, Capa Semántica y Servidor MCP `2026-07-28` (Fases 0–2)
 
 - **Fronteras verificadas en CI (`import-linter`)**: `bootstrap` → `entrypoints | adapters | agent` → `application` → `domain` (dominio puro sin dependencias de frameworks ni red).
 - **Warehouse analítico `dbt-duckdb` + Parquet sin bloqueos (`dbt/` + `scripts/build_warehouse.py`)**:
@@ -23,9 +23,13 @@ Agente de datos analítico bilingüe (**catalán / español**, con soporte en in
   - Definidas en [`semantic/catalog_i18n.yaml`](semantic/catalog_i18n.yaml) y [`semantic/model/cubes/`](semantic/model/cubes/) con cotas deterministas de plausibilidad (`MetricValueBounds`).
   - **CLS (*Column/Metric-Level Security*)**: las 3 métricas financieras (`ops_finance`) exigen `metrics:finance` tanto en Python como en `queryRewrite` de [`semantic/cube.js`](semantic/cube.js).
   - **RLS (*Row-Level Security*)**: filtrado automático por ámbito territorial catalán (`barcelona_amb`, `girona`, `tarragona`, `lleida`, `all`).
-- **Paridad Docker Local / Producción**:
-  - **Local (`compose.yaml` + `compose.local.yaml`)**: `warehouse-init` → `cube` + `app` → `caddy` expuestos únicamente en *loopback* `http://127.0.0.1:18084` (Caddy) y `http://127.0.0.1:18094` (App).
-  - **Producción (`compose.yaml` + `compose.prod.yaml`)**: imagen multi-stage sin privilegios (`uid 10001`), `read_only: true`, `cap_drop: ALL`, `no-new-privileges:true`, techo de memoria validado por [`scripts/check_budget.py`](scripts/check_budget.py) (`1792 / 2252 MiB`) y salida exclusiva por **Cloudflare Tunnel (`cloudflared`)** hacia `https://pregunta-dades.jasato.com`.
+- **Servidor MCP Remoto y Stateless (`2026-07-28`, [`docs/mcp-2026-07-28.md`](docs/mcp-2026-07-28.md))**:
+  - Endpoint único `POST /mcp` sin `Mcp-Session-Id`, validación estricta de cabeceras de enrutado (`MCP-Protocol-Version: 2026-07-28`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`), propagación W3C `traceparent` → `X-Trace-Id` y validación de `X-Tenant-Id`.
+  - **OAuth 2.1 Resource Server**: descubrimiento RFC 9728 (`/.well-known/oauth-protected-resource` y `/mcp`), JWKS `RS256` (`/.well-known/jwks.json`), vinculación de audiencia RFC 8707 y autorización *step-up* (`403` `scope="lineage:read"`).
+  - **Caché de listas**: `ETag` criptográfico por `(catalog_version, scopes, regions, tenant_id, locale)` con `304 Not Modified` entre réplicas + pistas `SEP-2549`.
+- **Paridad Docker Multi-Réplica Local / Producción**:
+  - **Local (`compose.yaml` + `compose.local.yaml`)**: `warehouse-init` → `cube` + `app` (`mcp-1`) + `app-replica` (`mcp-2`) → `caddy` (`round_robin`) expuestos únicamente en *loopback* `http://127.0.0.1:18084` (Caddy) y `18094`/`18095` (réplicas).
+  - **Producción (`compose.yaml` + `compose.prod.yaml`)**: imagen multi-stage sin privilegios (`uid 10001`), `read_only: true`, `cap_drop: ALL`, `no-new-privileges:true`, techo de memoria validado por [`scripts/check_budget.py`](scripts/check_budget.py) (`1920 / 2252 MiB`) y salida exclusiva por **Cloudflare Tunnel (`cloudflared`)** hacia `https://pregunta-dades.jasato.com`.
 
 ---
 
@@ -38,23 +42,26 @@ make install      # Sincroniza entorno Python 3.12 + grupo dbt con uv.lock
 make check        # dbt-build (62 tests) + ruff + mypy --strict + import-linter + pytest (>=90% cov) + prod-check
 ```
 
-Consultas gobernadas desde CLI por rol RBAC (`public_analyst`, `barcelona_operator`, `girona_operator`, `ops_admin`):
+Consultas gobernadas y emisión de tokens locales desde CLI por rol RBAC (`public_analyst`, `barcelona_operator`, `girona_operator`, `ops_admin`):
 
 ```bash
 uv run pregunta-dades list-metrics --role public_analyst --locale ca
 uv run pregunta-dades query-metric punctuality_rate_pct -d line_id --role barcelona_operator
 uv run pregunta-dades explain-lineage punctuality_rate_pct --locale es
+uv run pregunta-dades mint-token --role barcelona_operator
 ```
 
-### 2. Stack completo en Docker Compose (entorno local)
+### 2. Stack completo Multi-Réplica en Docker Compose (entorno local)
 
 ```bash
-make local-up     # Construye marts Gold (warehouse-init) y levanta Cube Core + App + Caddy
+make local-up     # Construye marts Gold y levanta Cube Core + mcp-1 + mcp-2 + Caddy round-robin
 make local-check  # Verifica /health y /ready en http://127.0.0.1:18084
 make local-down   # Detiene contenedores preservando el volumen pd_warehouse
 ```
 
 Endpoints locales (*loopback* `127.0.0.1`):
+- **MCP `2026-07-28` Stateless**: `POST http://127.0.0.1:18084/mcp`
+- **OAuth 2.1 Protected Resource Metadata (RFC 9728)**: `http://127.0.0.1:18084/.well-known/oauth-protected-resource`
 - **Portal de estado trilingüe (`ca` / `es` / `en`)**: `http://127.0.0.1:18084/?lang=ca`
 - **Readiness / Liveness**: `http://127.0.0.1:18084/ready` · `http://127.0.0.1:18084/health`
 - **Métricas Prometheus**: `http://127.0.0.1:18084/metrics`

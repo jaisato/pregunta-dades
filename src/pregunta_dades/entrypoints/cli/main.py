@@ -9,6 +9,7 @@ from collections.abc import Callable
 import typer
 
 from pregunta_dades.application.health import SystemHealthService
+from pregunta_dades.application.ports import OAuthTokenPort
 from pregunta_dades.application.semantic import SemanticQueryService, resolve_role_principal
 from pregunta_dades.domain.errors import DomainError
 from pregunta_dades.domain.models import Locale
@@ -17,8 +18,9 @@ from pregunta_dades.domain.models import Locale
 def build_cli(
     health_factory: Callable[[], SystemHealthService],
     semantic_factory: Callable[[], SemanticQueryService] | None = None,
+    oauth_factory: Callable[[], OAuthTokenPort] | None = None,
 ) -> typer.Typer:
-    """Build the Typer CLI bound to application health and semantic use cases."""
+    """Build the Typer CLI bound to application health, semantic, and OAuth use cases."""
     cli = typer.Typer(
         name="pregunta-dades",
         help="Governed bilingual data agent CLI (Semantic Layer + stateless MCP 2026-07-28).",
@@ -30,6 +32,12 @@ def build_cli(
             typer.echo(json.dumps({"error": "semantic_service_not_wired"}), err=True)
             raise typer.Exit(code=2)
         return semantic_factory()
+
+    def _require_oauth() -> OAuthTokenPort:
+        if oauth_factory is None:
+            typer.echo(json.dumps({"error": "oauth_service_not_wired"}), err=True)
+            raise typer.Exit(code=2)
+        return oauth_factory()
 
     @cli.command("version")
     def version_cmd() -> None:
@@ -147,6 +155,30 @@ def build_cli(
                 }
                 for n in graph.nodes
             ],
+        }
+        typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+
+    @cli.command("mint-token")
+    def mint_token_cmd(
+        role: str = typer.Option("public_analyst", help="RBAC persona name."),
+        ttl: int = typer.Option(3600, help="Token lifetime in seconds."),
+    ) -> None:
+        """Mint a local/CI RS256 OAuth 2.1 access token for MCP 2026-07-28 clients."""
+        oauth = _require_oauth()
+        try:
+            principal = resolve_role_principal(role)
+            token = oauth.mint_token(principal, ttl_seconds=ttl)
+        except DomainError as exc:
+            typer.echo(json.dumps({"error": exc.code, "message": exc.message}), err=True)
+            raise typer.Exit(code=1) from exc
+        payload = {
+            "role": role,
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": ttl,
+            "resource": oauth.resource_audience,
+            "scopes": sorted(s.value for s in principal.scopes),
+            "allowed_regions": sorted(r.value for r in principal.allowed_regions),
         }
         typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
 

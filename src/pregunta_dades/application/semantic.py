@@ -74,6 +74,9 @@ class SemanticQueryService:
     def catalog_version(self) -> str:
         return self._semantic.catalog_version
 
+    def list_all_catalog_metrics(self) -> tuple[MetricSpec, ...]:
+        return self._semantic.list_all_catalog_metrics()
+
     async def list_metrics(
         self,
         principal: SecurityPrincipal,

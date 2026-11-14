@@ -8,12 +8,12 @@
 
 Agente de datos analítico bilingüe (**catalán / español**, con soporte en inglés) diseñado para eliminar la alucinación de métricas de negocio consultando exclusivamente un **Semantic Layer gobernado** (`dbt-duckdb` + `Cube Core` Apache 2.0) mediante un **servidor MCP remoto y *stateless*** (especificación **`2026-07-28`**), con autorización OAuth 2.1 a nivel de fila y columna (RLS/CLS), trazabilidad OpenTelemetry y despliegue aislado en **Hetzner VPS + Cloudflare Zero Trust (`pregunta-dades.jasato.com`)**.
 
-> **Estado actual de implementación: Fases 0, 1 y 2 verificadas.**
-> Fundación hexagonal + marts Gold `dbt-duckdb` (83/83 pasos en verde: 9 modelos Gold, 61 *data tests*, 1 *unit test*) + `Cube Core` (`cube.js` con RLS/CLS) + catálogo declarativo trilingüe de **25 métricas gobernadas** + **servidor MCP `2026-07-28` remoto y *stateless*** (`POST /mcp`, multi-réplica `mcp-1`/`mcp-2` tras Caddy `round_robin`, OAuth 2.1 RS256 JWKS + RFC 9728, caché `ETag`/`304 Not Modified` y pistas `SEP-2549`). El grafo gobernado `LangGraph` + UI analítica (Fase 3), la instrumentación LLM/OTel (Fase 4), el *golden set* de 300 preguntas (Fase 5) y el despliegue remoto en Hetzner/Cloudflare (Fase 6) continúan según [`docs/plan.md`](docs/plan.md).
+> **Estado actual de implementación: Fases 0, 1, 2 y 3 verificadas.**
+> Fundación hexagonal + marts Gold `dbt-duckdb` (83/83 pasos en verde: 9 modelos Gold, 61 *data tests*, 1 *unit test*) + `Cube Core` (`cube.js` con RLS/CLS) + catálogo declarativo trilingüe de **25 métricas gobernadas** + **servidor MCP `2026-07-28` remoto y *stateless*** (`POST /mcp`, multi-réplica `mcp-1`/`mcp-2` tras Caddy `round_robin`, OAuth 2.1 RS256 JWKS + RFC 9728, caché `ETag`/`304 Not Modified`) + **agente analítico gobernado `LangGraph` (`guardrail_i18n` → `planner` → `mcp_executor` | `sandbox_sql_fallback` | `abstain` → `verifier` → `synthesizer`), sandbox `DuckDB` `READ_ONLY` + AST `sqlglot` (`sql:sandbox`), verificador numérico/anti-inyección y UI web interactiva trilingüe (`ca`/`es`/`en`)**. La instrumentación LLM/OTel (Fase 4), el *golden set* de 300 preguntas (Fase 5) y el despliegue remoto en Hetzner/Cloudflare (Fase 6) continúan según [`docs/plan.md`](docs/plan.md).
 
 ---
 
-## Arquitectura Hexagonal, Capa Semántica y Servidor MCP `2026-07-28` (Fases 0–2)
+## Arquitectura Hexagonal, Capa Semántica, MCP `2026-07-28` y Agente `LangGraph` (Fases 0–3)
 
 - **Fronteras verificadas en CI (`import-linter`)**: `bootstrap` → `entrypoints | adapters | agent` → `application` → `domain` (dominio puro sin dependencias de frameworks ni red).
 - **Warehouse analítico `dbt-duckdb` + Parquet sin bloqueos (`dbt/` + `scripts/build_warehouse.py`)**:
@@ -27,6 +27,11 @@ Agente de datos analítico bilingüe (**catalán / español**, con soporte en in
   - Endpoint único `POST /mcp` sin `Mcp-Session-Id`, validación estricta de cabeceras de enrutado (`MCP-Protocol-Version: 2026-07-28`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`), propagación W3C `traceparent` → `X-Trace-Id` y validación de `X-Tenant-Id`.
   - **OAuth 2.1 Resource Server**: descubrimiento RFC 9728 (`/.well-known/oauth-protected-resource` y `/mcp`), JWKS `RS256` (`/.well-known/jwks.json`), vinculación de audiencia RFC 8707 y autorización *step-up* (`403` `scope="lineage:read"`).
   - **Caché de listas**: `ETag` criptográfico por `(catalog_version, scopes, regions, tenant_id, locale)` con `304 Not Modified` entre réplicas + pistas `SEP-2549`.
+- **Agente Analítico Gobernado `LangGraph` + Verificador + Sandbox SQL + UI Trilingüe (`ca` / `es` / `en`)**:
+  - **Grafo `LangGraph` sin estado compartido (`src/pregunta_dades/agent/graph.py`)**: `guardrail_i18n` → `planner` → (`mcp_executor` | `sandbox_sql_fallback` | `abstain`) → `verifier` → `synthesizer`.
+  - **Verificador determinista (`verifier.py`)**: comprueba cotas de catálogo (`MetricValueBounds`), adjunta el SQL compilado y el linaje `dbt`, audita el *grounding* numérico al 100% sobre el *payload* ejecutado y neutraliza intentos de *prompt injection* indirecta en textos de alertas.
+  - **Sandbox SQL `DuckDB` `READ_ONLY` + AST `sqlglot` (`adapters/duckdb_sandbox.py`)**: exige el *scope* explícito `sql:sandbox`, valida sentencia única `SELECT` sin acceso externo (`SET enable_external_access = false` + `lock_configuration = true`), aplica vistas RLS/CLS con *timeout* de `2 s` y etiqueta toda salida como `SANDBOX_EXPLORATORY`.
+  - **Workspace Web Trilingüe (`GET /` + `GET /ui/app.js` + `POST /api/v1/ask`)**: selector de idioma en vivo (`Català` / `Español` / `English`), selector de perfil OAuth 2.1 RS256, traza visual de nodos `LangGraph`, tabla de resultados y pestaña de SQL compilado + linaje `dbt` bajo CSP estricta (`script-src 'self'`).
 - **Paridad Docker Multi-Réplica Local / Producción**:
   - **Local (`compose.yaml` + `compose.local.yaml`)**: `warehouse-init` → `cube` + `app` (`mcp-1`) + `app-replica` (`mcp-2`) → `caddy` (`round_robin`) expuestos únicamente en *loopback* `http://127.0.0.1:18084` (Caddy) y `18094`/`18095` (réplicas).
   - **Producción (`compose.yaml` + `compose.prod.yaml`)**: imagen multi-stage sin privilegios (`uid 10001`), `read_only: true`, `cap_drop: ALL`, `no-new-privileges:true`, techo de memoria validado por [`scripts/check_budget.py`](scripts/check_budget.py) (`1920 / 2252 MiB`) y salida exclusiva por **Cloudflare Tunnel (`cloudflared`)** hacia `https://pregunta-dades.jasato.com`.
@@ -48,6 +53,7 @@ Consultas gobernadas y emisión de tokens locales desde CLI por rol RBAC (`publi
 uv run pregunta-dades list-metrics --role public_analyst --locale ca
 uv run pregunta-dades query-metric punctuality_rate_pct -d line_id --role barcelona_operator
 uv run pregunta-dades explain-lineage punctuality_rate_pct --locale es
+uv run pregunta-dades ask "Quina línia de Rodalies té més minuts de retard atribuïbles a la pluja?" --role public_analyst
 uv run pregunta-dades mint-token --role barcelona_operator
 ```
 

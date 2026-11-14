@@ -11,5 +11,6 @@ def main() -> None:
         health_factory=lambda: build_container().health_service,
         semantic_factory=lambda: build_container().semantic_service,
         oauth_factory=lambda: build_container().oauth_service,
+        agent_factory=lambda: build_container().agent_service,
     )
     cli()

@@ -9,7 +9,7 @@ from collections.abc import Callable
 import typer
 
 from pregunta_dades.application.health import SystemHealthService
-from pregunta_dades.application.ports import OAuthTokenPort
+from pregunta_dades.application.ports import AnalyticalAgentPort, OAuthTokenPort
 from pregunta_dades.application.semantic import SemanticQueryService, resolve_role_principal
 from pregunta_dades.domain.errors import DomainError
 from pregunta_dades.domain.models import Locale
@@ -19,8 +19,9 @@ def build_cli(
     health_factory: Callable[[], SystemHealthService],
     semantic_factory: Callable[[], SemanticQueryService] | None = None,
     oauth_factory: Callable[[], OAuthTokenPort] | None = None,
+    agent_factory: Callable[[], AnalyticalAgentPort] | None = None,
 ) -> typer.Typer:
-    """Build the Typer CLI bound to application health, semantic, and OAuth use cases."""
+    """Build the Typer CLI bound to application health, semantic, OAuth, and agent use cases."""
     cli = typer.Typer(
         name="pregunta-dades",
         help="Governed bilingual data agent CLI (Semantic Layer + stateless MCP 2026-07-28).",
@@ -38,6 +39,12 @@ def build_cli(
             typer.echo(json.dumps({"error": "oauth_service_not_wired"}), err=True)
             raise typer.Exit(code=2)
         return oauth_factory()
+
+    def _require_agent() -> AnalyticalAgentPort:
+        if agent_factory is None:
+            typer.echo(json.dumps({"error": "agent_service_not_wired"}), err=True)
+            raise typer.Exit(code=2)
+        return agent_factory()
 
     @cli.command("version")
     def version_cmd() -> None:
@@ -181,5 +188,41 @@ def build_cli(
             "allowed_regions": sorted(r.value for r in principal.allowed_regions),
         }
         typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+
+    @cli.command("ask")
+    def ask_cmd(
+        question: str = typer.Argument(..., help="Natural-language question in ca, es, or en."),
+        role: str = typer.Option("public_analyst", help="RBAC persona name."),
+        locale: str | None = typer.Option(None, help="Explicit locale override (ca, es, en)."),
+        sandbox_sql: str | None = typer.Option(None, help="Optional exploratory SELECT query."),
+    ) -> None:
+        """Run the governed LangGraph analytical agent end-to-end from the CLI."""
+        agent = _require_agent()
+        try:
+            principal = resolve_role_principal(role)
+        except DomainError as exc:
+            typer.echo(json.dumps({"error": exc.code, "message": exc.message}), err=True)
+            raise typer.Exit(code=1) from exc
+
+        loc = Locale.from_raw(locale) if locale else None
+        answer = asyncio.run(agent.ask(principal, question, locale=loc, sandbox_sql=sandbox_sql))
+        out = {
+            "badge": answer.badge.value,
+            "locale": answer.locale.value,
+            "answer_text": answer.answer_text,
+            "metrics_used": list(answer.metrics_used),
+            "compiled_sql": answer.compiled_sql,
+            "row_count": len(answer.rows),
+            "rows": list(answer.rows),
+            "verification_passed": answer.verification.passed,
+            "steps": [
+                {"node": s.node, "status": s.status, "latency_ms": s.latency_ms, "detail": s.detail}
+                for s in answer.steps
+            ],
+            "error_code": answer.error_code,
+        }
+        typer.echo(json.dumps(out, indent=2, ensure_ascii=False))
+        if answer.http_status >= 400:
+            raise typer.Exit(code=1)
 
     return cli

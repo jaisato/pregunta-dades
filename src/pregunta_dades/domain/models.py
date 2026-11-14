@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from pregunta_dades.domain.errors import (
     MetricValueOutOfBoundsError,
@@ -192,3 +193,75 @@ class SystemHealthReport:
     @property
     def ready(self) -> bool:
         return all(component.healthy for component in self.components)
+
+
+class QueryRoute(StrEnum):
+    """Execution route selected by the governed analytical planner."""
+
+    GOVERNED_METRIC = "GOVERNED_METRIC"
+    SANDBOX_EXPLORATORY = "SANDBOX_EXPLORATORY"
+    ABSTAIN = "ABSTAIN"
+
+
+@dataclass(frozen=True, slots=True)
+class QueryPlan:
+    """Structured execution plan produced by the planner node."""
+
+    route: QueryRoute
+    locale: Locale
+    metrics: tuple[str, ...] = ()
+    dimensions: tuple[str, ...] = ()
+    granularity: str | None = None
+    filters: dict[str, str | list[str]] | None = None
+    order_by: str | None = None
+    order_desc: bool = True
+    limit: int = 10
+    sandbox_sql: str | None = None
+    abstention_code: str | None = None
+    abstention_reason: str | None = None
+    http_status: int = 200
+
+
+@dataclass(frozen=True, slots=True)
+class AgentStepTrace:
+    """Latency and status trace of a single LangGraph workflow node."""
+
+    node: str
+    status: str
+    latency_ms: float
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class VerificationVerdict:
+    """Deterministic post-execution verification result attached to every answer."""
+
+    passed: bool
+    badge: GovernanceBadge
+    checked_numbers: tuple[float, ...]
+    bounds_verified: bool
+    sql_attached: bool
+    lineage_attached: bool
+    prompt_injection_neutralized: bool
+    issues: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class AgentAnswer:
+    """Final governed analytical response with audit trail, SQL, and dbt lineage."""
+
+    question: str
+    locale: Locale
+    answer_text: str
+    badge: GovernanceBadge
+    metrics_used: tuple[str, ...]
+    compiled_sql: str | None
+    rows: tuple[dict[str, Any], ...]
+    lineage: tuple[LineageGraph, ...]
+    verification: VerificationVerdict
+    steps: tuple[AgentStepTrace, ...]
+    total_latency_ms: float
+    estimated_cost_eur: float
+    trace_id: str
+    error_code: str | None = None
+    http_status: int = 200

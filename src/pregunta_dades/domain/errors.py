@@ -64,3 +64,21 @@ class InvalidMetricQueryError(DomainError):
 
     def __init__(self, message: str) -> None:
         super().__init__(code="invalid_metric_query", message=message)
+
+
+class UnauthorizedSandboxAccessError(DomainError):
+    """Raised when a caller without `sql:sandbox` attempts exploratory SQL execution."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            code="unauthorized_sandbox_access",
+            message="Principal lacks required scope 'sql:sandbox' for exploratory SQL execution.",
+        )
+
+
+class SandboxSqlViolationError(DomainError):
+    """Raised when an exploratory SQL query violates AST safety, allowlist, or timeout rules."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(code="sandbox_sql_violation", message=reason)
+        self.reason = reason

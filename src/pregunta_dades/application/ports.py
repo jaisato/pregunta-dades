@@ -5,10 +5,12 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from pregunta_dades.domain.models import (
+    AgentAnswer,
     ComponentHealth,
     LineageGraph,
     Locale,
     MetricSpec,
+    QueryPlan,
     SecurityPrincipal,
 )
 
@@ -46,6 +48,8 @@ class SemanticLayerPort(Protocol):
 
     @property
     def catalog_version(self) -> str: ...
+
+    def list_all_catalog_metrics(self) -> tuple[MetricSpec, ...]: ...
 
     async def list_metrics(
         self,
@@ -91,4 +95,32 @@ class SandboxSqlPort(Protocol):
 
     async def execute_readonly_select(
         self, principal: SecurityPrincipal, sql_query: str, *, limit: int = 50
-    ) -> list[dict[str, Any]]: ...
+    ) -> dict[str, Any]: ...
+
+
+class PlannerPort(Protocol):
+    """Port for routing natural-language questions into governed or exploratory plans."""
+
+    async def plan(
+        self,
+        question: str,
+        locale: Locale,
+        principal: SecurityPrincipal,
+        catalog_metrics: tuple[MetricSpec, ...],
+        *,
+        sandbox_sql: str | None = None,
+    ) -> QueryPlan: ...
+
+
+class AnalyticalAgentPort(Protocol):
+    """Port for executing the governed analytical LangGraph workflow end-to-end."""
+
+    async def ask(
+        self,
+        principal: SecurityPrincipal,
+        question: str,
+        *,
+        locale: Locale | None = None,
+        sandbox_sql: str | None = None,
+        trace_id: str | None = None,
+    ) -> AgentAnswer: ...

@@ -41,6 +41,9 @@ class CubeSemanticAdapter:
     def catalog_version(self) -> str:
         return self._catalog.catalog_version
 
+    def list_all_catalog_metrics(self) -> tuple[MetricSpec, ...]:
+        return self._catalog.list_all_metrics()
+
     def _mint_cube_token(self, principal: SecurityPrincipal) -> str:
         now = int(time.time())
         payload: dict[str, Any] = {

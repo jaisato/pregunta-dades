@@ -1,11 +1,11 @@
-"""FastAPI HTTP entrypoint: probes, Prometheus, OAuth 2.1 RFC 9728 metadata, and stateless MCP `/mcp`."""
+"""FastAPI HTTP entrypoint: probes, Prometheus, OAuth 2.1 RFC 9728, REST `/api/v1/ask`, UI, and `/mcp`."""
 
 from __future__ import annotations
 
-import html
 import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -15,33 +15,13 @@ from starlette.applications import Starlette
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from pregunta_dades.application.health import SystemHealthService
-from pregunta_dades.application.ports import OAuthTokenPort
+from pregunta_dades.application.ports import AnalyticalAgentPort, OAuthTokenPort
 from pregunta_dades.application.semantic import SemanticQueryService, resolve_role_principal
 from pregunta_dades.domain.errors import DomainError
-from pregunta_dades.domain.models import Locale, LocalizedText
+from pregunta_dades.domain.models import AgentAnswer, Locale, SecurityPrincipal
+from pregunta_dades.entrypoints.http.ui import WORKSPACE_APP_JS, render_workspace_html
 from pregunta_dades.entrypoints.mcp.auth import extract_trace_id
 from pregunta_dades.entrypoints.mcp.server import build_mcp_http_app, build_mcp_server
-
-_PAGE_TITLE = LocalizedText(
-    ca="Pregunta-li a les dades — Agent analític governat (Semantic Layer + MCP)",
-    es="Pregunta-li a les dades — Agente analítico gobernado (Semantic Layer + MCP)",
-    en="Pregunta-li a les dades — Governed Analytical Agent (Semantic Layer + MCP)",
-)
-
-_PAGE_SUBTITLE = LocalizedText(
-    ca=(
-        "Fase 2 activa: Servidor MCP remot i stateless (2026-07-28), OAuth 2.1 RS256 JWKS, "
-        "caché ETag/304 i Capa Semàntica governada (dbt-duckdb Gold + Cube Core)."
-    ),
-    es=(
-        "Fase 2 activa: Servidor MCP remoto y stateless (2026-07-28), OAuth 2.1 RS256 JWKS, "
-        "caché ETag/304 y Capa Semántica gobernada (dbt-duckdb Gold + Cube Core)."
-    ),
-    en=(
-        "Phase 2 active: Remote stateless MCP server (2026-07-28), OAuth 2.1 RS256 JWKS, "
-        "ETag/304 list caching, and Governed Semantic Layer (dbt-duckdb Gold + Cube Core)."
-    ),
-)
 
 _SUPPORTED_OAUTH_SCOPES = ("metrics:read", "lineage:read", "metrics:finance", "sql:sandbox")
 
@@ -51,6 +31,70 @@ class DemoTokenRequest(BaseModel):
 
     role: str = Field(default="public_analyst", min_length=1, max_length=64)
     ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+
+
+class AskRequest(BaseModel):
+    """Request payload for governed natural-language analytical queries."""
+
+    question: str = Field(..., min_length=1, max_length=2000)
+    locale: str | None = Field(default=None, max_length=12)
+    role: str = Field(default="public_analyst", min_length=1, max_length=64)
+    sandbox_sql: str | None = Field(default=None, max_length=4096)
+
+
+def serialize_agent_answer(answer: AgentAnswer, *, replica_id: str) -> dict[str, Any]:
+    """Serialize `AgentAnswer` into a stable JSON response envelope."""
+    return {
+        "question": answer.question,
+        "locale": answer.locale.value,
+        "answer_text": answer.answer_text,
+        "badge": answer.badge.value,
+        "metrics_used": list(answer.metrics_used),
+        "compiled_sql": answer.compiled_sql,
+        "row_count": len(answer.rows),
+        "rows": list(answer.rows),
+        "lineage": [
+            {
+                "metric_name": g.metric_name,
+                "dbt_tests_passed": g.dbt_tests_passed,
+                "nodes": [
+                    {
+                        "node_id": n.node_id,
+                        "kind": n.kind,
+                        "name": n.name,
+                        "description": n.description,
+                        "license": n.license_name,
+                    }
+                    for n in g.nodes
+                ],
+            }
+            for g in answer.lineage
+        ],
+        "verification": {
+            "passed": answer.verification.passed,
+            "badge": answer.verification.badge.value,
+            "checked_numbers": list(answer.verification.checked_numbers),
+            "bounds_verified": answer.verification.bounds_verified,
+            "sql_attached": answer.verification.sql_attached,
+            "lineage_attached": answer.verification.lineage_attached,
+            "prompt_injection_neutralized": answer.verification.prompt_injection_neutralized,
+            "issues": list(answer.verification.issues),
+        },
+        "steps": [
+            {
+                "node": st.node,
+                "status": st.status,
+                "latency_ms": st.latency_ms,
+                "detail": st.detail,
+            }
+            for st in answer.steps
+        ],
+        "total_latency_ms": answer.total_latency_ms,
+        "estimated_cost_eur": answer.estimated_cost_eur,
+        "replica": replica_id,
+        "trace_id": answer.trace_id,
+        "error_code": answer.error_code,
+    }
 
 
 def _merge_headers(
@@ -69,13 +113,14 @@ def build_http_app(
     *,
     semantic_service: SemanticQueryService | None = None,
     oauth_port: OAuthTokenPort | None = None,
+    agent_port: AnalyticalAgentPort | None = None,
     mcp_public_url: str = "http://127.0.0.1:18084/mcp",
     replica_id: str = "mcp-1",
     mcp_allowed_hosts: Sequence[str] = ("*",),
     default_locale: Locale = Locale.CA,
     registry: CollectorRegistry | None = None,
 ) -> FastAPI:
-    """Create the FastAPI application wired to health, OAuth 2.1 metadata, and stateless MCP `/mcp`."""
+    """Create the FastAPI application wired to health, OAuth 2.1, `/api/v1/ask`, UI, and `/mcp`."""
     prom_registry = registry if registry is not None else CollectorRegistry()
     http_requests_total = Counter(
         "pregunta_dades_http_requests_total",
@@ -93,6 +138,12 @@ def build_http_app(
         "pregunta_dades_mcp_requests_total",
         "Total stateless MCP HTTP requests handled per replica",
         labelnames=("replica", "status"),
+        registry=prom_registry,
+    )
+    agent_queries_total = Counter(
+        "pregunta_dades_agent_queries_total",
+        "Total governed analytical agent queries by epistemic badge and locale",
+        labelnames=("badge", "locale", "replica"),
         registry=prom_registry,
     )
 
@@ -171,8 +222,8 @@ def build_http_app(
                             (
                                 b"content-security-policy",
                                 (
-                                    b"default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                                    b"frame-ancestors 'none'"
+                                    b"default-src 'self'; script-src 'self'; connect-src 'self'; "
+                                    b"style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
                                 ),
                             ),
                             (b"x-mcp-replica", replica_id.encode("latin-1")),
@@ -201,6 +252,53 @@ def build_http_app(
             http_request_duration_seconds.labels(method=method, path=metric_path).observe(elapsed)
 
     app.add_middleware(_HttpGatewayMiddleware)
+
+    async def _resolve_api_principal(
+        request: Request, fallback_role: str
+    ) -> SecurityPrincipal | JSONResponse:
+        auth_header = request.headers.get("authorization")
+        if auth_header:
+            parts = auth_header.strip().split(" ", 1)
+            if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+                return JSONResponse(
+                    status_code=401,
+                    content={"error": "invalid_token", "message": "Malformed Bearer token header."},
+                    headers={"WWW-Authenticate": 'Bearer error="invalid_request"'},
+                )
+            if oauth_port is None:
+                return JSONResponse(
+                    status_code=401,
+                    content={"error": "oauth_unavailable", "message": "OAuth verifier is not configured."},
+                )
+            verified = await oauth_port.verify_access_token(parts[1].strip())
+            if verified is None:
+                return JSONResponse(
+                    status_code=401,
+                    content={
+                        "error": "invalid_token",
+                        "message": "Invalid or expired OAuth 2.1 RS256 access token.",
+                    },
+                    headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+                )
+            return verified
+
+        if oauth_port is not None and not oauth_port.dev_issuer_enabled:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "error": "missing_token",
+                    "message": "OAuth 2.1 Bearer access token is required in production.",
+                },
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        try:
+            return resolve_role_principal(fallback_role)
+        except DomainError as exc:
+            return JSONResponse(
+                status_code=400,
+                content={"error": exc.code, "message": exc.message},
+            )
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -232,6 +330,14 @@ def build_http_app(
     @app.get("/metrics")
     async def metrics() -> Response:
         return Response(content=generate_latest(prom_registry), media_type=CONTENT_TYPE_LATEST)
+
+    @app.get("/ui/app.js")
+    async def ui_app_js() -> Response:
+        return Response(
+            content=WORKSPACE_APP_JS,
+            media_type="application/javascript; charset=utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     if oauth_port is not None:
         _oauth = oauth_port
@@ -289,6 +395,72 @@ def build_http_app(
                 },
             )
 
+    if semantic_service is not None:
+        _sem = semantic_service
+
+        @app.get("/api/v1/catalog")
+        async def api_catalog(
+            request: Request,
+            role: str = Query(default="public_analyst", max_length=64),
+            lang: str | None = Query(default=None, max_length=12),
+        ) -> JSONResponse:
+            resolved = await _resolve_api_principal(request, role)
+            if isinstance(resolved, JSONResponse):
+                return resolved
+            loc = Locale.from_raw(lang or request.headers.get("accept-language"), default=default_locale)
+            visible = await _sem.list_metrics(resolved)
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "catalog_version": _sem.catalog_version,
+                    "subject": resolved.subject,
+                    "tenant_id": resolved.tenant_id,
+                    "scopes": sorted(s.value for s in resolved.scopes),
+                    "allowed_regions": sorted(r.value for r in resolved.allowed_regions),
+                    "visible_metrics_count": len(visible),
+                    "metrics": [
+                        {
+                            "name": m.name,
+                            "domain": m.domain,
+                            "title": m.title.for_locale(loc),
+                            "unit": m.unit,
+                            "allowed_dimensions": list(m.allowed_dimensions),
+                        }
+                        for m in visible
+                    ],
+                },
+            )
+
+    if agent_port is not None:
+        _agent = agent_port
+
+        @app.post("/api/v1/ask")
+        async def api_ask(request: Request, payload: AskRequest) -> JSONResponse:
+            resolved = await _resolve_api_principal(request, payload.role)
+            if isinstance(resolved, JSONResponse):
+                return resolved
+
+            explicit_locale = (
+                Locale.from_raw(payload.locale, default=default_locale)
+                if payload.locale and payload.locale.strip()
+                else None
+            )
+            trace_id = extract_trace_id(request.headers.get("traceparent"))
+            answer = await _agent.ask(
+                resolved,
+                payload.question,
+                locale=explicit_locale,
+                sandbox_sql=payload.sandbox_sql,
+                trace_id=trace_id,
+            )
+            agent_queries_total.labels(
+                badge=answer.badge.value,
+                locale=answer.locale.value,
+                replica=replica_id,
+            ).inc()
+            body = serialize_agent_answer(answer, replica_id=replica_id)
+            return JSONResponse(status_code=answer.http_status, content=body)
+
     @app.get("/", response_class=HTMLResponse)
     async def index(
         request: Request,
@@ -297,79 +469,13 @@ def build_http_app(
         raw_locale = lang or request.headers.get("accept-language")
         locale = Locale.from_raw(raw_locale, default=default_locale)
         report = await health_service.readiness()
-        title = html.escape(_PAGE_TITLE.for_locale(locale))
-        subtitle = html.escape(_PAGE_SUBTITLE.for_locale(locale))
-        status_badge = "READY" if report.ready else "DEGRADED"
-        rows_html = "".join(
-            f"<tr><td><code>{html.escape(c.name)}</code></td>"
-            f"<td>{'OK' if c.healthy else 'FAIL'}</td>"
-            f"<td>{c.latency_ms:.2f} ms</td>"
-            f"<td>{html.escape(c.detail)}</td></tr>"
-            for c in report.components
+        dev_enabled = oauth_port.dev_issuer_enabled if oauth_port is not None else False
+        body = render_workspace_html(
+            locale=locale,
+            report=report,
+            replica_id=replica_id,
+            dev_issuer_enabled=dev_enabled,
         )
-        body = f"""<!doctype html>
-<html lang="{locale.value}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{title}</title>
-  <style>
-    body {{
-      font-family: system-ui, -apple-system, sans-serif;
-      max-width: 880px; margin: 2.5rem auto; padding: 0 1.25rem;
-      color: #0f172a; background: #f8fafc; line-height: 1.5;
-    }}
-    header {{
-      display: flex; justify-content: space-between; align-items: center;
-      border-bottom: 1px solid #cbd5e1; padding-bottom: 1rem;
-    }}
-    .badge {{
-      background: #dcfce7; color: #166534; padding: 0.25rem 0.65rem;
-      border-radius: 999px; font-weight: 600; font-size: 0.85rem;
-    }}
-    nav a {{ margin-left: 0.6rem; text-decoration: none; color: #0369a1; font-weight: 600; }}
-    .card {{
-      background: #ffffff; border: 1px solid #e2e8f0;
-      border-radius: 0.75rem; padding: 1.25rem; margin-top: 1.25rem;
-    }}
-    table {{ width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.92rem; }}
-    th, td {{ text-align: left; padding: 0.55rem; border-bottom: 1px solid #e2e8f0; }}
-    code {{ background: #f1f5f9; padding: 0.12rem 0.35rem; border-radius: 0.25rem; }}
-  </style>
-</head>
-<body>
-  <header>
-    <div>
-      <strong>pregunta-dades</strong> · <code>v{html.escape(report.version)}</code>
-      <span class="badge">{status_badge} · {html.escape(report.phase)} · {html.escape(replica_id)}</span>
-    </div>
-    <nav aria-label="Language selector">
-      <a href="/?lang=ca">Català</a>
-      <a href="/?lang=es">Español</a>
-      <a href="/?lang=en">English</a>
-    </nav>
-  </header>
-  <section class="card">
-    <h1>{title}</h1>
-    <p>{subtitle}</p>
-    <p>
-      Environment: <code>{html.escape(report.environment)}</code> ·
-      Replica: <code>{html.escape(replica_id)}</code> ·
-      MCP: <code>POST /mcp</code> ·
-      OAuth Metadata: <a href="/.well-known/oauth-protected-resource"><code>RFC 9728</code></a> ·
-      API Docs: <a href="/docs"><code>/docs</code></a> ·
-      Readiness: <a href="/ready"><code>/ready</code></a>
-    </p>
-  </section>
-  <section class="card">
-    <h2>Runtime Probes</h2>
-    <table>
-      <thead><tr><th>Component</th><th>Status</th><th>Latency</th><th>Detail</th></tr></thead>
-      <tbody>{rows_html}</tbody>
-    </table>
-  </section>
-</body>
-</html>"""
         return HTMLResponse(content=body, status_code=200)
 
     return app

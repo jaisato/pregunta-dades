@@ -112,6 +112,9 @@ class DuckDbSemanticAdapter:
     def catalog_version(self) -> str:
         return self._catalog.catalog_version
 
+    def list_all_catalog_metrics(self) -> tuple[MetricSpec, ...]:
+        return self._catalog.list_all_metrics()
+
     async def list_metrics(
         self,
         principal: SecurityPrincipal,

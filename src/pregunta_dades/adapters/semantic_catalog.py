@@ -130,6 +130,9 @@ class SemanticCatalog:
     def total_metrics_count(self) -> int:
         return len(self._metrics)
 
+    def list_all_metrics(self) -> tuple[MetricSpec, ...]:
+        return tuple(binding.spec for binding in self._metrics.values())
+
     def get_binding(self, metric_name: str) -> MetricBinding:
         binding = self._metrics.get(metric_name)
         if binding is None:

@@ -12,15 +12,17 @@ from pregunta_dades.adapters.auth_jwt import OAuthJwtService
 from pregunta_dades.adapters.cube_semantic import CubeSemanticAdapter
 from pregunta_dades.adapters.dbt_lineage import DbtManifestLineageAdapter
 from pregunta_dades.adapters.duckdb_probe import DuckDbEngineProbe
+from pregunta_dades.adapters.duckdb_sandbox import DuckDbSandboxAdapter
 from pregunta_dades.adapters.duckdb_semantic import DuckDbSemanticAdapter
 from pregunta_dades.adapters.semantic_catalog import SemanticCatalog, SemanticCatalogProbe
+from pregunta_dades.agent.graph import GovernedAnalyticalAgent
 from pregunta_dades.application.health import SystemHealthService
 from pregunta_dades.application.ports import SemanticLayerPort
 from pregunta_dades.application.semantic import SemanticQueryService
 from pregunta_dades.bootstrap.settings import Settings
 from pregunta_dades.entrypoints.http.app import build_http_app
 
-CURRENT_PHASE = "phase-2-mcp-stateless"
+CURRENT_PHASE = "phase-3-governed-agent-ui"
 
 
 def _resolve_catalog_path(configured: Path) -> Path:
@@ -40,6 +42,8 @@ class Container:
     health_service: SystemHealthService
     semantic_service: SemanticQueryService
     oauth_service: OAuthJwtService
+    sandbox_adapter: DuckDbSandboxAdapter
+    agent_service: GovernedAnalyticalAgent
 
 
 def build_container(settings: Settings | None = None) -> Container:
@@ -50,6 +54,7 @@ def build_container(settings: Settings | None = None) -> Container:
     catalog_probe = SemanticCatalogProbe(catalog)
 
     warehouse_dir = cfg.duckdb_path.parent
+    parquet_dir = warehouse_dir / "gold_parquet"
     semantic_port: SemanticLayerPort
     if cfg.semantic_backend == "cube":
         semantic_port = CubeSemanticAdapter(
@@ -58,10 +63,17 @@ def build_container(settings: Settings | None = None) -> Container:
             cube_api_secret=cfg.cube_api_secret,
         )
     else:
-        semantic_port = DuckDbSemanticAdapter(catalog, warehouse_dir / "gold_parquet")
+        semantic_port = DuckDbSemanticAdapter(catalog, parquet_dir)
 
     lineage_port = DbtManifestLineageAdapter(catalog, warehouse_dir)
     semantic_service = SemanticQueryService(semantic_port=semantic_port, lineage_port=lineage_port)
+
+    sandbox_adapter = DuckDbSandboxAdapter(parquet_dir, duckdb_path=cfg.duckdb_path)
+    agent_service = GovernedAnalyticalAgent(
+        semantic_service,
+        sandbox_adapter,
+        default_locale=cfg.default_locale,
+    )
 
     oauth_service = OAuthJwtService(
         issuer_url=cfg.effective_oauth_issuer_url,
@@ -83,6 +95,8 @@ def build_container(settings: Settings | None = None) -> Container:
         health_service=health_service,
         semantic_service=semantic_service,
         oauth_service=oauth_service,
+        sandbox_adapter=sandbox_adapter,
+        agent_service=agent_service,
     )
 
 
@@ -92,6 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         container.health_service,
         semantic_service=container.semantic_service,
         oauth_port=container.oauth_service,
+        agent_port=container.agent_service,
         mcp_public_url=container.settings.mcp_public_url,
         replica_id=container.settings.replica_id,
         mcp_allowed_hosts=container.settings.mcp_allowed_hosts,

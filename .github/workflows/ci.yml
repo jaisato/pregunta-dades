@@ -62,12 +62,17 @@ jobs:
           make bootstrap
           docker compose -f compose.yaml -f compose.local.yaml --env-file .env.local up -d --build
 
-      - name: Verify Caddy round-robin across mcp-1/mcp-2, OAuth RFC 9728 & Prometheus metrics
+      - name: Verify Caddy round-robin across mcp-1/mcp-2, OAuth RFC 9728, Agent API & UI
         run: |
           make local-check
           curl -fsS http://127.0.0.1:18084/.well-known/oauth-protected-resource | grep -q "metrics:read"
+          curl -fsS http://127.0.0.1:18084/ui/app.js | grep -q "/api/v1/ask"
+          curl -fsS -X POST http://127.0.0.1:18084/api/v1/ask \
+            -H "Content-Type: application/json" \
+            -d '{"question":"Quina línia de Rodalies té més minuts de retard atribuïbles a la pluja?"}' \
+            | grep -q "GOVERNED_METRIC"
           curl -fsS -o /dev/null -D - -X POST http://127.0.0.1:18084/mcp | grep -qi "^HTTP/.* 401"
-          curl -fsS http://127.0.0.1:18084/metrics | grep -q "pregunta_dades_http_requests_total"
+          curl -fsS http://127.0.0.1:18084/metrics | grep -q "pregunta_dades_agent_queries_total"
 
       - name: Teardown stack cleanly
         if: always()

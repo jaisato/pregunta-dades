@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 
 UV ?= uv
 
-.PHONY: install bootstrap dbt-build dbt-test lint typecheck arch test cov prod-check check local-up local-check local-down
+.PHONY: install bootstrap dbt-build dbt-test lint typecheck arch test cov eval prod-check check local-up local-check local-down
 
 install:
 	$(UV) sync --frozen --all-groups || $(UV) sync --all-groups
@@ -18,11 +18,11 @@ dbt-build:
 dbt-test: dbt-build
 
 lint:
-	$(UV) run ruff check src tests scripts
-	$(UV) run ruff format --check src tests scripts
+	$(UV) run ruff check src tests scripts evals
+	$(UV) run ruff format --check src tests scripts evals
 
 typecheck:
-	$(UV) run mypy src tests scripts
+	$(UV) run mypy src tests scripts evals
 
 arch:
 	$(UV) run lint-imports
@@ -33,13 +33,16 @@ test:
 cov:
 	$(UV) run pytest --cov --cov-report=term-missing
 
+eval:
+	$(UV) run python -m evals.runner --enforce-gates --output-md docs/eval-report.md --output-json evals/latest_summary.json
+
 prod-check:
 	$(UV) run python scripts/check_budget.py --compose-file compose.prod.yaml
 	IMAGE_TAG=sha-ci-check CLOUDFLARE_TUNNEL_TOKEN=placeholder_token PD_CUBE_API_SECRET=placeholder_secret \
 		docker compose -f compose.yaml -f compose.prod.yaml config >/dev/null
 	docker compose -f compose.yaml -f compose.local.yaml config >/dev/null
 
-check: dbt-build lint typecheck arch cov prod-check
+check: dbt-build lint typecheck arch cov eval prod-check
 
 local-up: bootstrap
 	docker compose -f compose.yaml -f compose.local.yaml --env-file .env.local up -d --build

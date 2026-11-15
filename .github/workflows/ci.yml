@@ -31,17 +31,20 @@ jobs:
 
       - name: Lint & Format (Ruff)
         run: |
-          uv run ruff check src tests scripts
-          uv run ruff format --check src tests scripts
+          uv run ruff check src tests scripts evals
+          uv run ruff format --check src tests scripts evals
 
       - name: Static Type Check (Mypy --strict)
-        run: uv run mypy src tests scripts
+        run: uv run mypy src tests scripts evals
 
       - name: Hexagonal Architecture Contracts (Import-Linter)
         run: uv run lint-imports
 
       - name: Unit & Integration Tests with Branch Coverage Gate
         run: uv run pytest --cov --cov-report=term-missing --cov-report=xml
+
+      - name: Trilingual Golden Set (300 Qs) Accuracy, Parity & RLS/CLS Zero-Leak Gate
+        run: uv run python -m evals.runner --enforce-gates --output-md docs/eval-report.md --output-json evals/latest_summary.json
 
       - name: Production Compose & FinOps Budget Gate
         run: |

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -20,6 +22,7 @@ def build_cli(
     semantic_factory: Callable[[], SemanticQueryService] | None = None,
     oauth_factory: Callable[[], OAuthTokenPort] | None = None,
     agent_factory: Callable[[], AnalyticalAgentPort] | None = None,
+    eval_runner: Callable[[Path, Path, Path, bool, bool], dict[str, Any]] | None = None,
 ) -> typer.Typer:
     """Build the Typer CLI bound to application health, semantic, OAuth, and agent use cases."""
     cli = typer.Typer(
@@ -223,6 +226,33 @@ def build_cli(
         }
         typer.echo(json.dumps(out, indent=2, ensure_ascii=False))
         if answer.http_status >= 400:
+            raise typer.Exit(code=1)
+
+    @cli.command("eval")
+    def eval_cmd(
+        golden_set: Path = typer.Option(
+            Path("evals/golden_set_v1.jsonl"), help="Path to trilingual Golden Set JSONL."
+        ),
+        output_md: Path = typer.Option(
+            Path("docs/eval-report.md"), help="Output Markdown evaluation report path."
+        ),
+        output_json: Path = typer.Option(
+            Path("evals/latest_summary.json"), help="Output machine-readable JSON summary path."
+        ),
+        enforce_gates: bool = typer.Option(
+            True, "--enforce-gates/--no-enforce-gates", help="Fail non-zero if CI gates fail."
+        ),
+        live_llm: bool = typer.Option(
+            False, "--live-llm", help="Execute router profiles against live LLM HTTP endpoints."
+        ),
+    ) -> None:
+        """Execute the 300-question trilingual evaluation & RLS/CLS benchmark suite."""
+        if eval_runner is None:
+            typer.echo(json.dumps({"error": "eval_runner_not_wired"}), err=True)
+            raise typer.Exit(code=2)
+        summary_dict = eval_runner(golden_set, output_md, output_json, enforce_gates, live_llm)
+        typer.echo(json.dumps(summary_dict, indent=2, ensure_ascii=False))
+        if enforce_gates and not bool(summary_dict.get("all_gates_passed", False)):
             raise typer.Exit(code=1)
 
     return cli

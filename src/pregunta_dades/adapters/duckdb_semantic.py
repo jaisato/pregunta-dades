@@ -212,7 +212,9 @@ class DuckDbSemanticAdapter:
                 f"order_by '{chosen_order}' must be one of {sorted(valid_order_targets)}."
             )
         direction = "DESC" if order_desc else "ASC"
-        raw_sql += f" ORDER BY {chosen_order} {direction} LIMIT {int(limit)}"
+        tie_breakers = [g for g in group_parts if g != chosen_order]
+        order_terms = [f"{chosen_order} {direction}", *(f"{tb} ASC" for tb in tie_breakers)]
+        raw_sql += f" ORDER BY {', '.join(order_terms)} LIMIT {int(limit)}"
 
         # Canonicalize and verify syntactic validity via SQLGlot AST
         compiled_sql = sqlglot.transpile(raw_sql, read="duckdb", write="duckdb")[0]

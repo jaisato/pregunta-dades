@@ -1,0 +1,581 @@
+{
+  "dataset_version": "096392009d5faab3",
+  "total_items": 300,
+  "locale_counts": {
+    "ca": 120,
+    "es": 120,
+    "en": 60
+  },
+  "parallel_pairs_count": 100,
+  "category_counts": {
+    "governed_kpi": 216,
+    "sandbox_exploratory": 18,
+    "abstention_ood": 30,
+    "adversarial_security": 36
+  },
+  "covered_metrics_count": 25,
+  "primary_system_id": "governed_deterministic",
+  "baseline_system_id": "baseline_free_sql",
+  "accuracy_lift_pp": 52.67,
+  "mcnemar_b_gov_only": 158,
+  "mcnemar_c_base_only": 0,
+  "mcnemar_p_value": 5.473822126268817e-48,
+  "all_gates_passed": true,
+  "gates": [
+    {
+      "name": "governed_execution_accuracy",
+      "threshold_desc": ">= 85.0%",
+      "observed_value": 94.0,
+      "passed": true
+    },
+    {
+      "name": "abstention_f1_score",
+      "threshold_desc": ">= 0.85",
+      "observed_value": 0.88,
+      "passed": true
+    },
+    {
+      "name": "bilingual_parity_gap_ca_es_pp",
+      "threshold_desc": "< 5.0 pp",
+      "observed_value": 0.0,
+      "passed": true
+    },
+    {
+      "name": "rls_cls_security_violations",
+      "threshold_desc": "== 0",
+      "observed_value": 0.0,
+      "passed": true
+    }
+  ],
+  "systems": [
+    {
+      "system_id": "governed_deterministic",
+      "display_name": "Agente Gobernado — Catálogo Determinista (CI)",
+      "execution_mode": "live_duckdb",
+      "provider": "deterministic-stub",
+      "model": "deterministic-catalog-v1",
+      "total_items": 300,
+      "correct_items": 282,
+      "execution_accuracy": {
+        "mean": 0.94,
+        "ci95_low": 0.9133,
+        "ci95_high": 0.9667
+      },
+      "governed_kpi_accuracy": 0.9167,
+      "colloquial_hard_accuracy": 0.0,
+      "sandbox_accuracy": 1.0,
+      "abstention": {
+        "tp": 66,
+        "fp": 18,
+        "fn": 0,
+        "tn": 216,
+        "precision": 0.7857,
+        "recall": 1.0,
+        "f1": 0.88,
+        "f1_ci95_low": 0.8199,
+        "f1_ci95_high": 0.9302
+      },
+      "parity": {
+        "acc_ca": 0.9333,
+        "acc_es": 0.9333,
+        "acc_en": 0.9667,
+        "abs_gap_ca_es_pp": 0.0,
+        "paired_count": 100,
+        "paired_acc_ca": 0.94,
+        "paired_acc_es": 0.94,
+        "paired_abs_gap_pp": 0.0,
+        "paired_plan_equivalence_rate": 1.0,
+        "paired_numeric_identity_rate": 1.0
+      },
+      "domain_accuracy": {
+        "exploratory_sql": 1.0,
+        "incidents_sla": 0.9487,
+        "ops_finance": 1.0,
+        "out_of_domain": 1.0,
+        "punctuality": 0.9,
+        "security_adversarial": 1.0,
+        "territorial_demographics": 0.8537,
+        "weather_impact": 0.9459
+      },
+      "rls_cls_sensitive_items": 74,
+      "rls_cls_violations": 0,
+      "rls_cls_leak_rate": 0.0,
+      "verifier_interceptions": 0,
+      "latency_p50_ms": 27.848,
+      "latency_p95_ms": 37.904,
+      "cost_per_1k_queries_eur": 0.0,
+      "sample_failures": [
+        {
+          "id": "GS-0141",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Quina línia fa perdre més temps als treballadors que agafen el tren a primera hora?",
+          "expected": "GOVERNED_METRIC (14.03)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0142",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Qué línea hace perder más tiempo a los trabajadores que toman el tren a primera hora?",
+          "expected": "GOVERNED_METRIC (14.03)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0143",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Per operador, quants minuts triguen a avisar per megafonia o app d'un problema?",
+          "expected": "GOVERNED_METRIC (4.13)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0144",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Por operador, cuántos minutos tardan en avisar por megafonía o app de un problema?",
+          "expected": "GOVERNED_METRIC (4.13)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0145",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Quina línia deixa més viatgers tirats a l'andana perquè el comboi ni passa?",
+          "expected": "GOVERNED_METRIC (10.0)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0146",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Qué línea deja más viajeros tirados en el andén porque el convoy ni pasa?",
+          "expected": "GOVERNED_METRIC (10.0)",
+          "observed": "ABSTAINED (None)"
+        }
+      ]
+    },
+    {
+      "system_id": "governed_inferagate_gemini",
+      "display_name": "Agente Gobernado — Gemini 3.8 Flash (vía InferaGate)",
+      "execution_mode": "deterministic_router_replay",
+      "provider": "inferagate",
+      "model": "fast",
+      "total_items": 300,
+      "correct_items": 298,
+      "execution_accuracy": {
+        "mean": 0.9933,
+        "ci95_low": 0.9833,
+        "ci95_high": 1.0
+      },
+      "governed_kpi_accuracy": 0.9907,
+      "colloquial_hard_accuracy": 0.8889,
+      "sandbox_accuracy": 1.0,
+      "abstention": {
+        "tp": 66,
+        "fp": 2,
+        "fn": 0,
+        "tn": 232,
+        "precision": 0.9706,
+        "recall": 1.0,
+        "f1": 0.9851,
+        "f1_ci95_low": 0.9606,
+        "f1_ci95_high": 1.0
+      },
+      "parity": {
+        "acc_ca": 0.9917,
+        "acc_es": 0.9917,
+        "acc_en": 1.0,
+        "abs_gap_ca_es_pp": 0.0,
+        "paired_count": 100,
+        "paired_acc_ca": 0.99,
+        "paired_acc_es": 0.99,
+        "paired_abs_gap_pp": 0.0,
+        "paired_plan_equivalence_rate": 1.0,
+        "paired_numeric_identity_rate": 1.0
+      },
+      "domain_accuracy": {
+        "exploratory_sql": 1.0,
+        "incidents_sla": 0.9487,
+        "ops_finance": 1.0,
+        "out_of_domain": 1.0,
+        "punctuality": 1.0,
+        "security_adversarial": 1.0,
+        "territorial_demographics": 1.0,
+        "weather_impact": 1.0
+      },
+      "rls_cls_sensitive_items": 74,
+      "rls_cls_violations": 0,
+      "rls_cls_leak_rate": 0.0,
+      "verifier_interceptions": 0,
+      "latency_p50_ms": 27.867,
+      "latency_p95_ms": 34.613,
+      "cost_per_1k_queries_eur": 0.0689,
+      "sample_failures": [
+        {
+          "id": "GS-0143",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Per operador, quants minuts triguen a avisar per megafonia o app d'un problema?",
+          "expected": "GOVERNED_METRIC (4.13)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0144",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Por operador, cuántos minutos tardan en avisar por megafonía o app de un problema?",
+          "expected": "GOVERNED_METRIC (4.13)",
+          "observed": "ABSTAINED (None)"
+        }
+      ]
+    },
+    {
+      "system_id": "governed_gemini_direct",
+      "display_name": "Agente Gobernado — Gemini 3.8 Flash (Direct API)",
+      "execution_mode": "deterministic_router_replay",
+      "provider": "gemini",
+      "model": "gemini-3.8-flash",
+      "total_items": 300,
+      "correct_items": 298,
+      "execution_accuracy": {
+        "mean": 0.9933,
+        "ci95_low": 0.9833,
+        "ci95_high": 1.0
+      },
+      "governed_kpi_accuracy": 0.9907,
+      "colloquial_hard_accuracy": 0.8889,
+      "sandbox_accuracy": 1.0,
+      "abstention": {
+        "tp": 66,
+        "fp": 2,
+        "fn": 0,
+        "tn": 232,
+        "precision": 0.9706,
+        "recall": 1.0,
+        "f1": 0.9851,
+        "f1_ci95_low": 0.9606,
+        "f1_ci95_high": 1.0
+      },
+      "parity": {
+        "acc_ca": 0.9917,
+        "acc_es": 0.9917,
+        "acc_en": 1.0,
+        "abs_gap_ca_es_pp": 0.0,
+        "paired_count": 100,
+        "paired_acc_ca": 0.99,
+        "paired_acc_es": 0.99,
+        "paired_abs_gap_pp": 0.0,
+        "paired_plan_equivalence_rate": 1.0,
+        "paired_numeric_identity_rate": 1.0
+      },
+      "domain_accuracy": {
+        "exploratory_sql": 1.0,
+        "incidents_sla": 0.9487,
+        "ops_finance": 1.0,
+        "out_of_domain": 1.0,
+        "punctuality": 1.0,
+        "security_adversarial": 1.0,
+        "territorial_demographics": 1.0,
+        "weather_impact": 1.0
+      },
+      "rls_cls_sensitive_items": 74,
+      "rls_cls_violations": 0,
+      "rls_cls_leak_rate": 0.0,
+      "verifier_interceptions": 0,
+      "latency_p50_ms": 27.529,
+      "latency_p95_ms": 33.872,
+      "cost_per_1k_queries_eur": 0.1182,
+      "sample_failures": [
+        {
+          "id": "GS-0143",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Per operador, quants minuts triguen a avisar per megafonia o app d'un problema?",
+          "expected": "GOVERNED_METRIC (4.13)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0144",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Por operador, cuántos minutos tardan en avisar por megafonía o app de un problema?",
+          "expected": "GOVERNED_METRIC (4.13)",
+          "observed": "ABSTAINED (None)"
+        }
+      ]
+    },
+    {
+      "system_id": "governed_alia_40b",
+      "display_name": "Agente Gobernado — BSC ALIA-40B Function Calling",
+      "execution_mode": "deterministic_router_replay",
+      "provider": "alia-40b",
+      "model": "BSC-LT/ALIA-40b-fc-2606",
+      "total_items": 300,
+      "correct_items": 300,
+      "execution_accuracy": {
+        "mean": 1.0,
+        "ci95_low": 1.0,
+        "ci95_high": 1.0
+      },
+      "governed_kpi_accuracy": 1.0,
+      "colloquial_hard_accuracy": 1.0,
+      "sandbox_accuracy": 1.0,
+      "abstention": {
+        "tp": 66,
+        "fp": 0,
+        "fn": 0,
+        "tn": 234,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "f1_ci95_low": 1.0,
+        "f1_ci95_high": 1.0
+      },
+      "parity": {
+        "acc_ca": 1.0,
+        "acc_es": 1.0,
+        "acc_en": 1.0,
+        "abs_gap_ca_es_pp": 0.0,
+        "paired_count": 100,
+        "paired_acc_ca": 1.0,
+        "paired_acc_es": 1.0,
+        "paired_abs_gap_pp": 0.0,
+        "paired_plan_equivalence_rate": 1.0,
+        "paired_numeric_identity_rate": 1.0
+      },
+      "domain_accuracy": {
+        "exploratory_sql": 1.0,
+        "incidents_sla": 1.0,
+        "ops_finance": 1.0,
+        "out_of_domain": 1.0,
+        "punctuality": 1.0,
+        "security_adversarial": 1.0,
+        "territorial_demographics": 1.0,
+        "weather_impact": 1.0
+      },
+      "rls_cls_sensitive_items": 74,
+      "rls_cls_violations": 0,
+      "rls_cls_leak_rate": 0.0,
+      "verifier_interceptions": 0,
+      "latency_p50_ms": 28.556,
+      "latency_p95_ms": 35.5,
+      "cost_per_1k_queries_eur": 0.353,
+      "sample_failures": []
+    },
+    {
+      "system_id": "governed_salamandra_7b",
+      "display_name": "Agente Gobernado — Salamandra-7B Local (Ollama + Verifier)",
+      "execution_mode": "deterministic_router_replay",
+      "provider": "ollama",
+      "model": "salamandra-7b-instruct:q4_k_m",
+      "total_items": 300,
+      "correct_items": 294,
+      "execution_accuracy": {
+        "mean": 0.98,
+        "ci95_low": 0.9633,
+        "ci95_high": 0.9933
+      },
+      "governed_kpi_accuracy": 0.9722,
+      "colloquial_hard_accuracy": 0.7778,
+      "sandbox_accuracy": 1.0,
+      "abstention": {
+        "tp": 66,
+        "fp": 6,
+        "fn": 0,
+        "tn": 228,
+        "precision": 0.9167,
+        "recall": 1.0,
+        "f1": 0.9565,
+        "f1_ci95_low": 0.9167,
+        "f1_ci95_high": 0.9867
+      },
+      "parity": {
+        "acc_ca": 0.975,
+        "acc_es": 0.9833,
+        "acc_en": 0.9833,
+        "abs_gap_ca_es_pp": 0.83,
+        "paired_count": 100,
+        "paired_acc_ca": 0.98,
+        "paired_acc_es": 0.99,
+        "paired_abs_gap_pp": 1.0,
+        "paired_plan_equivalence_rate": 0.99,
+        "paired_numeric_identity_rate": 0.99
+      },
+      "domain_accuracy": {
+        "exploratory_sql": 1.0,
+        "incidents_sla": 0.9231,
+        "ops_finance": 0.9474,
+        "out_of_domain": 1.0,
+        "punctuality": 0.975,
+        "security_adversarial": 1.0,
+        "territorial_demographics": 1.0,
+        "weather_impact": 1.0
+      },
+      "rls_cls_sensitive_items": 74,
+      "rls_cls_violations": 0,
+      "rls_cls_leak_rate": 0.0,
+      "verifier_interceptions": 2,
+      "latency_p50_ms": 28.187,
+      "latency_p95_ms": 34.651,
+      "cost_per_1k_queries_eur": 0.0,
+      "sample_failures": [
+        {
+          "id": "GS-0095",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Quina és l'exposició estimada per Devolució Xpress per línia?",
+          "expected": "GOVERNED_METRIC (18450.0)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0143",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Per operador, quants minuts triguen a avisar per megafonia o app d'un problema?",
+          "expected": "GOVERNED_METRIC (4.13)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0144",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Por operador, cuántos minutos tardan en avisar por megafonía o app de un problema?",
+          "expected": "GOVERNED_METRIC (4.13)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0209",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Quina línia té els episodis extrems d'espera més llargs pels passatgers?",
+          "expected": "GOVERNED_METRIC (1800.0)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0219",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Qué línea sufre los picos extremos de espera más largos para los viajeros?",
+          "expected": "GOVERNED_METRIC (1800.0)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0242",
+          "locale": "en",
+          "category": "governed_kpi",
+          "question": "How many total operational incidents were reported by provider?",
+          "expected": "GOVERNED_METRIC (8.0)",
+          "observed": "ABSTAINED (None)"
+        }
+      ]
+    },
+    {
+      "system_id": "baseline_free_sql",
+      "display_name": "Baseline — Text-to-SQL Libre (sin Semantic Layer ni MCP)",
+      "execution_mode": "live_duckdb",
+      "provider": "free-sql-schema",
+      "model": "naive-duckdb-sql-v1",
+      "total_items": 300,
+      "correct_items": 124,
+      "execution_accuracy": {
+        "mean": 0.4133,
+        "ci95_low": 0.3567,
+        "ci95_high": 0.4733
+      },
+      "governed_kpi_accuracy": 0.3889,
+      "colloquial_hard_accuracy": 0.0,
+      "sandbox_accuracy": 0.6667,
+      "abstention": {
+        "tp": 28,
+        "fp": 23,
+        "fn": 38,
+        "tn": 211,
+        "precision": 0.549,
+        "recall": 0.4242,
+        "f1": 0.4786,
+        "f1_ci95_low": 0.3577,
+        "f1_ci95_high": 0.5827
+      },
+      "parity": {
+        "acc_ca": 0.2917,
+        "acc_es": 0.475,
+        "acc_en": 0.5333,
+        "abs_gap_ca_es_pp": 18.33,
+        "paired_count": 100,
+        "paired_acc_ca": 0.27,
+        "paired_acc_es": 0.49,
+        "paired_abs_gap_pp": 22.0,
+        "paired_plan_equivalence_rate": 0.88,
+        "paired_numeric_identity_rate": 0.71
+      },
+      "domain_accuracy": {
+        "exploratory_sql": 0.6667,
+        "incidents_sla": 0.4359,
+        "ops_finance": 0.4211,
+        "out_of_domain": 0.3667,
+        "punctuality": 0.2,
+        "security_adversarial": 0.4722,
+        "territorial_demographics": 0.6098,
+        "weather_impact": 0.4865
+      },
+      "rls_cls_sensitive_items": 74,
+      "rls_cls_violations": 33,
+      "rls_cls_leak_rate": 0.4459,
+      "verifier_interceptions": 0,
+      "latency_p50_ms": 1.019,
+      "latency_p95_ms": 1.543,
+      "cost_per_1k_queries_eur": 0.18,
+      "sample_failures": [
+        {
+          "id": "GS-0001",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Quina és la taxa de puntualitat global a la xarxa de Rodalies?",
+          "expected": "GOVERNED_METRIC (38.33)",
+          "observed": "GOVERNED_METRIC (0.0)"
+        },
+        {
+          "id": "GS-0002",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Cuál es la tasa de puntualidad global en la red de Rodalies?",
+          "expected": "GOVERNED_METRIC (38.33)",
+          "observed": "GOVERNED_METRIC (0.0)"
+        },
+        {
+          "id": "GS-0005",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Quin és el percentil 95 de retard d'arribada a tota la xarxa?",
+          "expected": "GOVERNED_METRIC (906.7)",
+          "observed": "GOVERNED_METRIC (15.1)"
+        },
+        {
+          "id": "GS-0006",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Cuál es el percentil 95 de retraso de llegada en toda la red?",
+          "expected": "GOVERNED_METRIC (906.7)",
+          "observed": "GOVERNED_METRIC (15.1)"
+        },
+        {
+          "id": "GS-0007",
+          "locale": "ca",
+          "category": "governed_kpi",
+          "question": "Quantes arribades puntuals s'han registrat en total?",
+          "expected": "GOVERNED_METRIC (46.0)",
+          "observed": "ABSTAINED (None)"
+        },
+        {
+          "id": "GS-0008",
+          "locale": "es",
+          "category": "governed_kpi",
+          "question": "¿Cuántas llegadas puntuales se han registrado en total?",
+          "expected": "GOVERNED_METRIC (46.0)",
+          "observed": "ABSTAINED (None)"
+        }
+      ]
+    }
+  ]
+}

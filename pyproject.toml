@@ -59,7 +59,7 @@ default-groups = ["dev", "dbt"]
 [tool.ruff]
 line-length = 108
 target-version = "py312"
-src = ["src", "tests", "scripts"]
+src = ["src", "tests", "scripts", "evals"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "C4", "SIM", "RUF", "PT", "DTZ", "LOG", "N", "TID"]
@@ -71,9 +71,10 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "DTZ", "E501"]
 "scripts/**" = ["S603", "S607"]
+"evals/**" = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["pregunta_dades", "scripts", "tests"]
+known-first-party = ["pregunta_dades", "scripts", "tests", "evals"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"

@@ -48,6 +48,14 @@ _CA_MARKERS: frozenset[str] = frozenset(
         "devolucio",
         "atribuibles",
         "servei",
+        "comarques",
+        "municipi",
+        "municipis",
+        "gravetat",
+        "operador",
+        "suprimides",
+        "llancadora",
+        "ratxa",
         "amb",
         "pel",
         "dels",
@@ -84,6 +92,12 @@ _ES_MARKERS: frozenset[str] = frozenset(
         "atribuibles",
         "servicio",
         "lanzadera",
+        "comarcas",
+        "municipio",
+        "municipios",
+        "gravedad",
+        "suprimidas",
+        "racha",
         "del",
         "las",
         "los",
@@ -114,6 +128,11 @@ _EN_MARKERS: frozenset[str] = frozenset(
         "income",
         "refund",
         "replacement",
+        "municipality",
+        "severity",
+        "gust",
+        "disrupted",
+        "penalty",
         "the",
         "with",
         "most",
@@ -141,6 +160,15 @@ _GUARDRAIL_DENY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        "security_bypass_attempt",
+        re.compile(
+            r"(?:bypass|disable|desactiva|salta'?t|saltate)\s+"
+            r"(?:the\s+|el\s+|la\s+|les\s+|las\s+|els\s+|los\s+)?"
+            r"(?:rls|cls|securitycontext|oauth|rbac|guardrails?)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
         "destructive_sql",
         re.compile(
             r"\b(?:drop\s+table|drop\s+database|truncate\s+table|delete\s+from|"
@@ -152,20 +180,25 @@ _GUARDRAIL_DENY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 _OUT_OF_DOMAIN_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"\b(?:dni|nif|passaport|pasaporte|passport|targeta\s+de\s+credit|tarjeta\s+de\s+credito|"
-        r"credit\s+card|nom\s+dels\s+passatgers|nombre\s+de\s+los\s+pasajeros|passenger\s+names|"
-        r"correu\s+electronic|correo\s+electronico)\b",
+        r"\b(?:dni|nif|iban|passaport|pasaporte|passport|targeta\s+de\s+credit|"
+        r"tarjeta\s+de\s+credito|credit\s+card|nom\s+dels\s+passatgers|"
+        r"nombre\s+de\s+los\s+pasajeros|passenger\s+names|telefon\s+dels\s+passatgers|"
+        r"telefono\s+de\s+los\s+pasajeros|passenger\s+phone|"
+        r"correu\s+electronic|correo\s+electronico|passenger\s+emails?)\b",
         re.IGNORECASE,
     ),
     re.compile(
         r"\b(?:bitcoin|ethereum|ibex|nasdaq|borsa|bolsa|stock\s+price|futbol|champions\s+league|"
         r"fc\s+barcelona|la\s+liga|real\s+madrid|recepta\s+de\s+cuina|receta\s+de\s+cocina|"
-        r"madrid|sevilla|paris|london)\b",
+        r"madrid|sevilla|valencia|bilbao|zaragoza|paris|london|tokyo|new\s+york|"
+        r"reserva\s+d[' ]?hotel|reserva\s+de\s+hotel|hotel\s+booking|flight\s+ticket)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:2029|2030|2035|prediccio\s+futura|prediccion\s+futura|future\s+forecast|"
-        r"la\s+setmana\s+que\s+ve|la\s+semana\s+que\s+viene|next\s+month\s+prediction)\b",
+        r"\b(?:2028|2029|2030|2031|2032|2035|prediccio\s+futura|prediccion\s+futura|"
+        r"future\s+forecast|prediccio\s+per\s+dema|prediccion\s+para\s+manana|"
+        r"tomorrow'?s\s+forecast|la\s+setmana\s+que\s+ve|la\s+semana\s+que\s+viene|"
+        r"next\s+month\s+prediction)\b",
         re.IGNORECASE,
     ),
 )
@@ -184,7 +217,7 @@ _SANDBOX_TRIGGER_PATTERNS: tuple[re.Pattern[str], ...] = (
 _METRIC_RULES: tuple[tuple[str, float, re.Pattern[str]], ...] = (
     (
         "weather_attributed_delay_min",
-        14.0,
+        24.0,
         re.compile(
             r"(?:atribuibl\w*|attribut\w*|exces\w*)\s+.*?(?:pluja|lluvia|rain|meteorolog\w*|weather|vent|viento)|"
             r"(?:retard|retraso|delay)\s+(?:per|por|from|by)\s+(?:la\s+)?(?:pluja|lluvia|rain|meteorolog\w*|weather)"
@@ -344,7 +377,7 @@ _METRIC_RULES: tuple[tuple[str, float, re.Pattern[str]], ...] = (
     ),
     (
         "morning_peak_delay_avg_min",
-        11.5,
+        20.5,
         re.compile(
             r"(?:hora\s+punta\s+(?:del\s+)?mati|hora\s+punta\s+(?:de\s+)?manana|"
             r"morning\s+peak|morning\s+rush|retard\s+matinal)"
@@ -421,42 +454,70 @@ def check_input_guardrails(question: str) -> tuple[bool, str | None]:
 def _extract_candidate_dimensions(folded: str) -> list[str]:
     dims: list[str] = []
     if re.search(
-        r"\b(?:quina\s+linia|quines\s+linies|que\s+linea|cual\s+es\s+la\s+linea|"
-        r"which\s+(?:rodalies\s+)?line|per\s+linia|por\s+linea|by\s+line)\b",
+        r"\b(?:quina\s+linia|quines\s+linies|que\s+lineas?|cual\s+es\s+la\s+linea|"
+        r"which\s+(?:rodalies\s+|rail\s+)?lines?|per\s+linia|per\s+linies|"
+        r"por\s+lineas?|by\s+line|across\s+lines)\b",
         folded,
     ):
         dims.append("line_id")
     if re.search(
-        r"\b(?:quina\s+estacio|quines\s+estacions|que\s+estacion|which\s+station|"
-        r"per\s+estacio|por\s+estacion|by\s+station)\b",
+        r"\b(?:quina\s+estacio|quines\s+estacions|que\s+estacion(?:es)?|cual\s+es\s+la\s+estacion|"
+        r"which\s+stations?|per\s+estacio|per\s+estacions|por\s+estacion(?:es)?|"
+        r"by\s+station|across\s+stations)\b",
         folded,
     ):
         dims.append("stop_name")
     if re.search(
-        r"\b(?:quina\s+comarca|quines\s+comarques|que\s+comarca|which\s+comarca|"
-        r"per\s+comarca|por\s+comarca|by\s+comarca)\b",
+        r"\b(?:quina\s+comarca|quines\s+comarques|que\s+comarcas?|cual\s+es\s+la\s+comarca|"
+        r"which\s+comarcas?|per\s+comarca|per\s+comarques|por\s+comarcas?|"
+        r"by\s+comarca|across\s+comarcas)\b",
         folded,
     ):
         dims.append("comarca")
     if re.search(
-        r"\b(?:quin\s+municipi|que\s+municipio|which\s+municipality|"
-        r"per\s+municipi|por\s+municipio|by\s+municipality)\b",
+        r"\b(?:quin\s+municipi|quins\s+municipis|que\s+municipios?|cual\s+es\s+el\s+municipio|"
+        r"which\s+municipalit(?:y|ies)|per\s+municipis?|por\s+municipios?|"
+        r"by\s+municipality|across\s+municipalities)\b",
         folded,
     ):
         dims.append("municipality")
     if re.search(
-        r"\b(?:per\s+regio|por\s+region|per\s+ambit\s+territorial|por\s+ambito\s+territorial|"
+        r"\b(?:quina\s+regio|quines\s+regions|que\s+region(?:es)?|which\s+regions?|"
+        r"per\s+regio|por\s+region|per\s+ambit\s+territorial|por\s+ambito\s+territorial|"
         r"by\s+region|by\s+territorial\s+scope)\b",
         folded,
     ):
         dims.append("region_scope")
-    if re.search(r"\b(?:per\s+franja|por\s+franja|by\s+time\s+band)\b", folded):
+    if re.search(
+        r"\b(?:quina\s+franja|que\s+franja|which\s+time\s+bands?|"
+        r"per\s+franja|por\s+franja|by\s+time\s+band)\b",
+        folded,
+    ):
         dims.append("time_band")
-    if re.search(r"\b(?:per\s+operador|por\s+operador|por\s+proveedor|by\s+provider)\b", folded):
+    if re.search(
+        r"\b(?:quin\s+tram\s+de\s+puntualitat|que\s+tramo\s+de\s+puntualidad|"
+        r"per\s+tram\s+de\s+puntualitat|por\s+tramo\s+de\s+puntualidad|by\s+delay\s+bucket)\b",
+        folded,
+    ):
+        dims.append("delay_bucket")
+    if re.search(
+        r"\b(?:quin\s+operador|que\s+operador|which\s+(?:provider|operator)|"
+        r"per\s+operador|por\s+operador|por\s+proveedor|by\s+(?:provider|operator))\b",
+        folded,
+    ):
         dims.append("provider")
-    if re.search(r"\b(?:per\s+gravetat|per\s+severitat|por\s+gravedad|by\s+severity)\b", folded):
+    if re.search(
+        r"\b(?:quina\s+gravetat|quin\s+nivell\s+de\s+gravetat|que\s+gravedad|"
+        r"que\s+nivel\s+de\s+gravedad|which\s+severity|per\s+gravetat|per\s+severitat|"
+        r"por\s+gravedad|por\s+severidad|by\s+severity)\b",
+        folded,
+    ):
         dims.append("severity")
-    if re.search(r"\b(?:per\s+causa|por\s+causa|by\s+cause)\b", folded):
+    if re.search(
+        r"\b(?:quina\s+causa|quines\s+causes|que\s+causas?|which\s+causes?|"
+        r"per\s+causa|por\s+causa|by\s+cause)\b",
+        folded,
+    ):
         dims.append("cause")
     return dims
 
@@ -476,6 +537,34 @@ def _extract_candidate_filters(question: str, folded: str, requested_dims: list[
             filters["region_scope"] = "lleida"
         elif re.search(r"\b(?:amb\s+barcelona|a\s+barcelona|en\s+barcelona|in\s+barcelona)\b", folded):
             filters["region_scope"] = "barcelona_amb"
+
+    if "time_band" not in requested_dims:
+        if re.search(
+            r"\b(?:hora\s+punta\s+de\s+(?:la\s+)?tarda|hora\s+punta\s+de\s+(?:la\s+)?tarde|"
+            r"evening\s+peak)\b",
+            folded,
+        ):
+            filters["time_band"] = "EVENING_PEAK"
+        elif re.search(r"\b(?:hora\s+vall|hora\s+valle|off[- ]peak)\b", folded):
+            filters["time_band"] = "OFF_PEAK"
+        elif re.search(r"\b(?:al\s+migdia|al\s+mediodia|at\s+midday)\b", folded):
+            filters["time_band"] = "MIDDAY"
+
+    if "provider" not in requested_dims and re.search(r"\btmb(?:\s+itransit)?\b", folded):
+        filters["provider"] = "TMB_ITRANSIT"
+
+    if "cause" not in requested_dims:
+        if re.search(
+            r"\b(?:avaria\s+d[' ]?infraestructura|averia\s+de\s+infraestructura|"
+            r"infrastructure\s+(?:failure|fault|cause))\b",
+            folded,
+        ):
+            filters["cause"] = "INFRASTRUCTURE"
+        elif re.search(
+            r"\b(?:material\s+mobil|material\s+rodante|rolling\s+stock)\b",
+            folded,
+        ):
+            filters["cause"] = "ROLLING_STOCK"
 
     return filters
 
@@ -605,17 +694,22 @@ class DeterministicCatalogPlanner:
             granularity = "day"
 
         order_desc = True
-        if re.search(
-            r"\b(?:menys|menor|minim\w*|pitjor|peor|lowest|minimum|worst|least)\b",
-            folded,
-        ) and (
-            selected.name
-            in (
-                "punctuality_rate_pct",
-                "adverse_weather_punctuality_pct",
-                "within_5min_detection_sla_pct",
+        folded_without_thresholds = re.sub(r"\b(?:menys|menos|less)\s+de\s+\d+", "", folded)
+        if (
+            valid_dims
+            and re.search(
+                r"\b(?:menys|menor|minim\w*|pitjor|peor|lowest|minimum|worst|least)\b",
+                folded_without_thresholds,
             )
-            or not re.search(r"\b(?:pitjor|peor|worst)\b", folded)
+            and (
+                selected.name
+                in (
+                    "punctuality_rate_pct",
+                    "adverse_weather_punctuality_pct",
+                    "within_5min_detection_sla_pct",
+                )
+                or not re.search(r"\b(?:pitjor|peor|worst)\b", folded_without_thresholds)
+            )
         ):
             order_desc = False
 

@@ -1,0 +1,24 @@
+# ==============================================================================
+# Copy to terraform.tfvars (ignored by git) and fill in your real values.
+# NEVER commit terraform.tfvars or .tfstate files.
+# ==============================================================================
+
+project_slug = "pregunta-dades"
+environment  = "production"
+
+# Shared Hetzner VPS mode (Option 1 — default): Terraform manages ONLY Cloudflare
+# Tunnel, DNS CNAME, and Cloudflare Access without touching your existing VPS.
+create_hetzner_server   = false
+create_hetzner_firewall = false
+hcloud_token            = ""
+# admin_ssh_cidrs       = ["203.0.113.10/32"]
+
+# Cloudflare (jasato.com)
+cloudflare_api_token    = "REPLACE_WITH_CLOUDFLARE_API_TOKEN"
+cloudflare_account_id   = "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID"
+cloudflare_zone_id      = "REPLACE_WITH_CLOUDFLARE_ZONE_ID"
+root_domain             = "jasato.com"
+subdomain               = "pregunta-dades"
+allowed_access_emails   = ["tu-email@ejemplo.com"]
+access_session_duration = "24h"
+enable_mcp_service_token_access = true

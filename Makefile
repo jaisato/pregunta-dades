@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 
 UV ?= uv
 
-.PHONY: install bootstrap dbt-build dbt-test lint typecheck arch test cov eval prod-check check local-up local-check local-down
+.PHONY: install bootstrap dbt-build dbt-test lint typecheck arch test cov eval prod-check backup-verify check local-up local-check local-down
 
 install:
 	$(UV) sync --frozen --all-groups || $(UV) sync --all-groups
@@ -37,10 +37,16 @@ eval:
 	$(UV) run python -m evals.runner --enforce-gates --output-md docs/eval-report.md --output-json evals/latest_summary.json
 
 prod-check:
+	bash -n scripts/*.sh
 	$(UV) run python scripts/check_budget.py --compose-file compose.prod.yaml
-	IMAGE_TAG=sha-ci-check CLOUDFLARE_TUNNEL_TOKEN=placeholder_token PD_CUBE_API_SECRET=placeholder_secret \
+	IMAGE_REF=ghcr.io/jaisato/pregunta-dades@sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+		CLOUDFLARE_TUNNEL_TOKEN=placeholder_token PD_CUBE_API_SECRET=placeholder_secret_minimum_32_bytes \
 		docker compose -f compose.yaml -f compose.prod.yaml config >/dev/null
 	docker compose -f compose.yaml -f compose.local.yaml config >/dev/null
+
+backup-verify:
+	chmod +x scripts/backup_prod.sh
+	BACKUP_PASSPHRASE=local-verification-passphrase ./scripts/backup_prod.sh --backup-dir /tmp/pregunta-dades-backup-check --encrypt --verify-restore
 
 check: dbt-build lint typecheck arch cov eval prod-check
 

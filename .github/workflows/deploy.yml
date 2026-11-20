@@ -1,0 +1,152 @@
+name: Deploy — Build Digest Image (GHCR) & Hetzner Production Rollout
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_remote_deploy:
+        description: "Build, sign, and push digest image to GHCR without connecting via SSH to Hetzner"
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Verify Quality Gates & Publish Immutable Digest Image to GHCR
+    runs-on: ubuntu-latest
+    outputs:
+      image_ref: ${{ steps.publish_ref.outputs.image_ref }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv & Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Run full quality, coverage, eval and FinOps gates before publishing
+        run: |
+          uv python install 3.12
+          uv sync --frozen --all-groups
+          uv run python scripts/build_warehouse.py
+          uv run ruff check src tests scripts evals
+          uv run mypy src tests scripts evals
+          uv run lint-imports
+          uv run pytest --cov
+          uv run python -m evals.runner --enforce-gates
+          uv run python scripts/check_budget.py --compose-file compose.prod.yaml
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (tags & OCI labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push multi-stage non-root image with SBOM & provenance
+        id: build_push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Export immutable SHA-256 image reference
+        id: publish_ref
+        run: |
+          IMAGE_REF="ghcr.io/${{ github.repository }}@${{ steps.build_push.outputs.digest }}"
+          echo "image_ref=${IMAGE_REF}" >> "${GITHUB_OUTPUT}"
+          echo "Published immutable image: ${IMAGE_REF}"
+
+  deploy-hetzner:
+    name: Rollout Digest on Shared Hetzner VPS (/opt/pregunta-dades) + Smoke + Auto-Rollback
+    runs-on: ubuntu-latest
+    needs: build-and-publish
+    if: ${{ github.event_name == 'push' || inputs.skip_remote_deploy == false }}
+    environment:
+      name: production
+      url: https://pregunta-dades.jasato.com
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure ephemeral SSH key for Hetzner host
+        env:
+          HETZNER_SSH_PRIVATE_KEY: ${{ secrets.HETZNER_SSH_PRIVATE_KEY }}
+          HETZNER_KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "${HETZNER_SSH_PRIVATE_KEY}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "${HETZNER_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Sync declarative stack files to isolated /opt/pregunta-dades
+        env:
+          HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
+          HETZNER_USER: ${{ secrets.HETZNER_USER }}
+          HETZNER_SSH_PORT: ${{ secrets.HETZNER_SSH_PORT || '22' }}
+        run: |
+          rsync -avz --delete \
+            --exclude='.env.prod' \
+            --exclude='.deploy_state/' \
+            --exclude='backups/' \
+            -e "ssh -i ~/.ssh/id_deploy -p ${HETZNER_SSH_PORT} -o StrictHostKeyChecking=yes" \
+            compose.yaml compose.prod.yaml deploy semantic scripts \
+            "${HETZNER_USER}@${HETZNER_HOST}:/opt/pregunta-dades/"
+
+      - name: Authenticate GHCR & execute atomic digest rollout with automatic rollback
+        env:
+          HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
+          HETZNER_USER: ${{ secrets.HETZNER_USER }}
+          HETZNER_SSH_PORT: ${{ secrets.HETZNER_SSH_PORT || '22' }}
+          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
+          IMAGE_REF: ${{ needs.build-and-publish.outputs.image_ref }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${HETZNER_SSH_PORT}" -o StrictHostKeyChecking=yes \
+            "${HETZNER_USER}@${HETZNER_HOST}" \
+            "printf '%s' '${GHCR_READ_TOKEN}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin && \
+             chmod +x /opt/pregunta-dades/scripts/*.sh && \
+             /opt/pregunta-dades/scripts/deploy_prod.sh --image-ref '${IMAGE_REF}'"
+
+      - name: External HTTPS verification via Cloudflare Zero Trust Service Token
+        if: ${{ secrets.CF_ACCESS_CLIENT_ID != '' && secrets.CF_ACCESS_CLIENT_SECRET != '' }}
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          curl -fsS \
+            -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
+            -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
+            https://pregunta-dades.jasato.com/ready | grep -q '"ready":true'
+          curl -fsS \
+            -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
+            -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
+            https://pregunta-dades.jasato.com/.well-known/oauth-protected-resource | grep -q 'metrics:read'

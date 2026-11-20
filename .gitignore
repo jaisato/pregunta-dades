@@ -21,6 +21,10 @@ build/
 *.pem
 *.key
 
+# Runtime deploy state & encrypted backups
+.deploy_state/
+backups/
+
 # Local warehouse & dbt artifacts (reproducibly built via `make dbt-build`)
 warehouse/*.duckdb
 warehouse/*.duckdb.wal

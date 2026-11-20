@@ -46,13 +46,28 @@ jobs:
       - name: Trilingual Golden Set (300 Qs) Accuracy, Parity & RLS/CLS Zero-Leak Gate
         run: uv run python -m evals.runner --enforce-gates --output-md docs/eval-report.md --output-json evals/latest_summary.json
 
-      - name: Production Compose & FinOps Budget Gate
+      - name: Production Compose, Ops Scripts & FinOps Budget Gate
         run: |
+          bash -n scripts/*.sh
           uv run python scripts/check_budget.py --compose-file compose.prod.yaml
-          IMAGE_TAG=sha-${{ github.sha }} CLOUDFLARE_TUNNEL_TOKEN=ci_placeholder PD_CUBE_API_SECRET=ci_secret \
+          IMAGE_REF=ghcr.io/jaisato/pregunta-dades@sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+            CLOUDFLARE_TUNNEL_TOKEN=ci_placeholder PD_CUBE_API_SECRET=ci_secret_32_characters_minimum_ok \
             docker compose -f compose.yaml -f compose.prod.yaml config >/dev/null
           docker compose -f compose.yaml -f compose.local.yaml config >/dev/null
           docker compose -f compose.yaml -f compose.local.yaml --profile observability --profile ollama config >/dev/null
+
+      - name: Terraform Format & Validate (infra/terraform)
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      - name: Run terraform fmt & validate (no remote apply)
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
 
   docker-smoke:
     name: Multi-Stage Non-Root Docker Build, Cube Core & E2E Smoke Check

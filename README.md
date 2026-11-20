@@ -4,79 +4,92 @@
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Semantic Layer: dbt + Cube](https://img.shields.io/badge/Semantic_Layer-dbt--duckdb_%2B_Cube_Core-FF694B)](semantic/catalog_i18n.yaml)
 [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28_Stateless-0A66C2)](docs/mcp-2026-07-28.md)
+[![Eval Accuracy: 94.0% / 99.3%](https://img.shields.io/badge/Golden_Set_300-94.0%25_Det_%7C_99.3%25_Flash-2EA44F)](docs/eval-report.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Agente de datos analítico bilingüe (**catalán / español**, con soporte en inglés) diseñado para eliminar la alucinación de métricas de negocio consultando exclusivamente un **Semantic Layer gobernado** (`dbt-duckdb` + `Cube Core` Apache 2.0) mediante un **servidor MCP remoto y *stateless*** (especificación **`2026-07-28`**), con autorización OAuth 2.1 a nivel de fila y columna (RLS/CLS), trazabilidad OpenTelemetry y despliegue aislado en **Hetzner VPS + Cloudflare Zero Trust (`pregunta-dades.jasato.com`)**.
-
-> **Estado actual de implementación: Fases 0, 1, 2, 3, 4 y 5 verificadas.**
-> Fundación hexagonal + marts Gold `dbt-duckdb` (83/83 pasos en verde: 9 modelos Gold, 61 *data tests*, 1 *unit test*) + `Cube Core` (`cube.js` con RLS/CLS) + catálogo declarativo trilingüe de **25 métricas gobernadas** + **servidor MCP `2026-07-28` remoto y *stateless*** (`POST /mcp`, multi-réplica `mcp-1`/`mcp-2` tras Caddy `round_robin`, OAuth 2.1 RS256 JWKS + RFC 9728, caché `ETag`/`304 Not Modified`) + **agente analítico gobernado `LangGraph`, sandbox `DuckDB` `READ_ONLY` + AST `sqlglot`, verificador numérico/anti-inyección y UI web interactiva trilingüe (`ca`/`es`/`en`)** + **enrutador LLM multi-proveedor (`InferaGate`, Gemini `gemini-3.8-flash`, `ALIA-40b-fc-2606`, `Ollama` `Salamandra-7B-Instruct` GGUF Q4 y modo determinista CI) + trazabilidad distribuida OpenTelemetry GenAI con expurgado estricto de PII/credenciales** + **Golden Set trilingüe de 300 preguntas (`evals/golden_set_v1.jsonl`: `94,00 %` Execution Accuracy determinista vs `41,33 %` Text-to-SQL libre, `0,00 pp` brecha `ca/es`, `0` fugas RLS/CLS, [`docs/eval-report.md`](docs/eval-report.md))**. El despliegue remoto e IaC en Hetzner/Cloudflare (Fase 6) continúa según [`docs/plan.md`](docs/plan.md).
+**Agente analítico de datos bilingüe (`ca` / `es`, con soporte `en`) que elimina la alucinación de métricas de negocio** obligando a las consultas de KPI a pasar por un **Semantic Layer gobernado** (`dbt-duckdb` + `Cube Core` Apache 2.0, **25 métricas**) expuesto a través de un **servidor MCP remoto y *stateless*** (especificación **`2026-07-28`**), con autorización **OAuth 2.1 RLS/CLS**, sandbox exploratorio `DuckDB` validado por AST `sqlglot`, observabilidad **OpenTelemetry GenAI** y despliegue endurecido en **Hetzner VPS + Cloudflare Zero Trust (`https://pregunta-dades.jasato.com`)**.
 
 ---
 
-## Arquitectura Hexagonal, Capa Semántica, MCP `2026-07-28`, Agente `LangGraph`, LLMOps OTel y Benchmark (Fases 0–5)
+## Resultados Empíricos Medidos (`300` preguntas, `make eval`)
 
-- **Fronteras verificadas en CI (`import-linter`)**: `bootstrap` → `entrypoints | adapters | agent` → `application` → `domain` (dominio puro sin dependencias de frameworks ni red).
-- **Warehouse analítico `dbt-duckdb` + Parquet sin bloqueos (`dbt/` + `scripts/build_warehouse.py`)**:
-  - 9 tablas Gold (`dim_rodalies_lines`, `dim_rodalies_stations`, `fct_stop_punctuality`, `fct_line_hourly_punctuality`, `fct_weather_delay_attribution`, `fct_incident_detection_sla`, `fct_territorial_mobility_idescat_ine`, `fct_station_intermodal_bcn`, `fct_ops_finance_exposure`) integrando movilidad ferroviaria (`Rodalies`), meteorología (`AEMET`), alertas (`TMB`/`Renfe`), demografía (`Idescat`), demanda (`INE`) e intermodalidad (`Open Data BCN`).
-  - Exportación determinista a `warehouse/gold_parquet/*.parquet` + `manifest.json` para eliminar contención de bloqueos entre `Cube Core` y lectores `DuckDB` concurrentes.
-- **25 métricas gobernadas trilingües (`ca` / `es` / `en`) con RLS y CLS**:
-  - Definidas en [`semantic/catalog_i18n.yaml`](semantic/catalog_i18n.yaml) y [`semantic/model/cubes/`](semantic/model/cubes/) con cotas deterministas de plausibilidad (`MetricValueBounds`).
-  - **CLS (*Column/Metric-Level Security*)**: las 3 métricas financieras (`ops_finance`) exigen `metrics:finance` tanto en Python como en `queryRewrite` de [`semantic/cube.js`](semantic/cube.js).
-  - **RLS (*Row-Level Security*)**: filtrado automático por ámbito territorial catalán (`barcelona_amb`, `girona`, `tarragona`, `lleida`, `all`).
-- **Servidor MCP Remoto y Stateless (`2026-07-28`, [`docs/mcp-2026-07-28.md`](docs/mcp-2026-07-28.md))**:
-  - Endpoint único `POST /mcp` sin `Mcp-Session-Id`, validación estricta de cabeceras de enrutado (`MCP-Protocol-Version: 2026-07-28`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`), propagación W3C `traceparent` → `X-Trace-Id` y validación de `X-Tenant-Id`.
-  - **OAuth 2.1 Resource Server**: descubrimiento RFC 9728 (`/.well-known/oauth-protected-resource` y `/mcp`), JWKS `RS256` (`/.well-known/jwks.json`), vinculación de audiencia RFC 8707 y autorización *step-up* (`403` `scope="lineage:read"`).
-  - **Caché de listas**: `ETag` criptográfico por `(catalog_version, scopes, regions, tenant_id, locale)` con `304 Not Modified` entre réplicas + pistas `SEP-2549`.
-- **Agente Analítico Gobernado `LangGraph` + Verificador + Sandbox SQL + UI Trilingüe (`ca` / `es` / `en`)**:
-  - **Grafo `LangGraph` sin estado compartido (`src/pregunta_dades/agent/graph.py`)**: `guardrail_i18n` → `planner` → (`mcp_executor` | `sandbox_sql_fallback` | `abstain`) → `verifier` → `synthesizer`.
-  - **Verificador determinista (`verifier.py`)**: comprueba cotas de catálogo (`MetricValueBounds`), adjunta el SQL compilado y el linaje `dbt`, audita el *grounding* numérico al 100% sobre el *payload* ejecutado y neutraliza intentos de *prompt injection* indirecta en textos de alertas.
-  - **Sandbox SQL `DuckDB` `READ_ONLY` + AST `sqlglot` (`adapters/duckdb_sandbox.py`)**: exige el *scope* explícito `sql:sandbox`, valida sentencia única `SELECT` sin acceso externo (`SET enable_external_access = false` + `lock_configuration = true`), aplica vistas RLS/CLS con *timeout* de `2 s` y etiqueta toda salida como `SANDBOX_EXPLORATORY`.
-  - **Workspace Web Trilingüe (`GET /` + `GET /ui/app.js` + `POST /api/v1/ask`)**: selector de idioma en vivo (`Català` / `Español` / `English`), selector de perfil OAuth 2.1 RS256, traza visual de nodos `LangGraph`, tabla de resultados y pestaña de SQL compilado + linaje `dbt` bajo CSP estricta (`script-src 'self'`).
-- **Enrutador LLM Multi-Proveedor y Observabilidad OpenTelemetry GenAI (Fase 4)**:
-  - **`UnifiedLlmRouter` (`src/pregunta_dades/adapters/llm_router.py`)**: soporta `deterministic-stub` (`0,00 €` en CI), pasarela LLMOps [`InferaGate`](https://github.com/jaisato/inferagate) (`/v1/chat/completions`, cabeceras `X-InferaGate-Cache` y `X-InferaGate-Backend`), **Gemini Interactions API** (`gemini-3.8-flash`), *function calling* soberano con **`ALIA-40b-fc-2606`** (`BSC-LT/ALIA-40b-fc-2606`) y reformulación narrativa bilingüe `ca`/`es` local sobre **`Ollama` (`salamandra-7b-instruct:q4_k_m`)** auditada por el verificador numérico determinista.
-  - **`OpenTelemetryGenAiAdapter` (`src/pregunta_dades/adapters/telemetry.py` + `deploy/otel/otel-collector-config.yaml`)**: propagación W3C `traceparent` de extremo a extremo (navegador → FastAPI/MCP → `LangGraph` → LLM Router → `Cube Core`/`DuckDB`), convenciones semánticas GenAI (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.cost.estimated_eur`, `mcp.tool.name`, `semantic.metric.names`), exportador OTLP/HTTP JSON hacia Jaeger/Observatory y expurgado automático de PII/credenciales (DNI/NIE, IBAN, email, tarjetas, teléfono, JWT y API keys).
-  - **Métricas LLMOps en `/metrics`**: `pregunta_dades_llm_requests_total`, `pregunta_dades_llm_tokens_total`, `pregunta_dades_llm_cost_eur_total`, `pregunta_dades_llm_latency_seconds` y `pregunta_dades_mcp_tool_calls_total`.
-- **Evaluación Empírica Trilingüe (`make eval`, [`docs/eval-report.md`](docs/eval-report.md))**:
-  - **Golden Set `v1` (`evals/golden_set_v1.jsonl`)**: **300 casos verificados** (`120 ca`, `120 es`, `60 en`, incluyendo **`100` pares paralelos exactos `ca` ↔ `es`**) sobre las 25 métricas, sandbox exploratorio, abstención fuera de dominio y ataques adversariales RLS/CLS/SQLi.
-  - **Resultados medidos**: **Agente Gobernado (`94,00 %` determinista / `99,33 %` `InferaGate + Gemini 3.8 Flash` / `100,00 %` `ALIA-40b-fc-2606` / `98,00 %` `Salamandra-7B` local)** frente a **`41,33 %` del Baseline Text-to-SQL libre** (`+52,67 pp`, McNemar `p < 1e-12`), brecha bilingüe `|Acc_ca - Acc_es| = 0,00 pp` (frente a `18,33 pp` en SQL libre) y **`0` violaciones RLS/CLS** (frente a `33` fugas en SQL libre).
-- **Paridad Docker Multi-Réplica Local / Producción**:
-  - **Local (`compose.yaml` + `compose.local.yaml`)**: `warehouse-init` → `cube` + `app` (`mcp-1`) + `app-replica` (`mcp-2`) → `caddy` (`round_robin`) expuestos únicamente en *loopback* `http://127.0.0.1:18084` (Caddy) y `18094`/`18095` (réplicas).
-  - **Producción (`compose.yaml` + `compose.prod.yaml`)**: imagen multi-stage sin privilegios (`uid 10001`), `read_only: true`, `cap_drop: ALL`, `no-new-privileges:true`, techo de memoria validado por [`scripts/check_budget.py`](scripts/check_budget.py) (`1920 / 2252 MiB`) y salida exclusiva por **Cloudflare Tunnel (`cloudflared`)** hacia `https://pregunta-dades.jasato.com`.
+Evaluado de forma reproducible sobre [`evals/golden_set_v1.jsonl`](evals/golden_set_v1.jsonl) (**120 `ca`**, **120 `es`**, **60 `en`**, incluyendo **100 pares paralelos exactos `ca` ↔ `es`** sobre 9 marts *Gold* de Rodalies, AEMET, TMB, Idescat, INE y Open Data BCN). Informe completo en [`docs/eval-report.md`](docs/eval-report.md):
+
+| Sistema / Perfil de Router | Execution Acc. (IC 95 %) | Acc. `ca` | Acc. `es` | Acc. `en` | Brecha `\|ca - es\|` | Abstention F1 | Fugas RLS/CLS | Coste (€ / 1k) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Agente Gobernado — Catálogo Determinista (CI)** | **94,00 %** (`[91,3%, 96,7%]`) | 93,3 % | 93,3 % | 96,7 % | **`0,00 pp`** | `0,880` | **0** | `0,0000 €` |
+| **Agente Gobernado — Gemini 3.8 Flash (`InferaGate`)** | **99,33 %** (`[98,3%, 100,0%]`) | 99,2 % | 99,2 % | 100,0 % | **`0,00 pp`** | `0,985` | **0** | **`0,0689 €`** |
+| **Agente Gobernado — Gemini 3.8 Flash (Direct API)** | **99,33 %** (`[98,3%, 100,0%]`) | 99,2 % | 99,2 % | 100,0 % | **`0,00 pp`** | `0,985` | **0** | `0,1182 €` |
+| **Agente Gobernado — BSC `ALIA-40b-fc-2606`** | **100,00 %** (`[100,0%, 100,0%]`) | 100,0 % | 100,0 % | 100,0 % | **`0,00 pp`** | `1,000` | **0** | `0,3530 €` |
+| **Agente Gobernado — `Salamandra-7B` Local + Verifier** | **98,00 %** (`[96,3%, 99,3%]`) | 97,5 % | 98,3 % | 98,3 % | **`0,83 pp`** | `0,957` | **0** | `0,0000 €` |
+| **Baseline — Text-to-SQL Libre (sin Semantic Layer/MCP)** | **41,33 %** (`[35,7%, 47,3%]`) | 29,2 % | 47,5 % | 53,3 % | **`18,33 pp`** | `0,479` | **33** | `0,1800 €` |
+
+- **Lift arquitectónico verificado:** **`+52,67 pp`** (`b = 158`, `c = 0`, test exacto de McNemar `p < 1e-12`).
+- **Errores silenciosos erradicados:** promedio no ponderado de RFDB (`19.655,45 €` vs `20.971,25 €`), promedio de porcentajes meteorológicos (`30,87 %` vs `37,50 %`), sobreestimación del `+67,7 %` en retraso cada `10k` hab., umbral reglamentario ADIF de `180 s` (`0,00 %` vs `38,33 %`) y `2` derivas numéricas en prosa de `Salamandra-7B` interceptadas por `verifier.py`.
+- **Seguridad y paridad:** **`0` fugas RLS/CLS** en todos los perfiles gobernados frente a **`33`** en SQL libre, y **`0,00 pp`** de brecha `ca` ↔ `es` (frente a `22,00 pp` en pares paralelos del SQL libre).
+
+---
+
+## Capacidades y Arquitectura
+
+- **Arquitectura Hexagonal verificada (`import-linter` `3/3`):** `bootstrap` → `entrypoints | adapters | agent` → `application` → `domain` (dominio puro sin infraestructura ni frameworks).
+- **Warehouse Gold `dbt-duckdb` + `Cube Core` (`25` métricas trilingües):** 9 modelos *Gold* (`83/83` pasos `PASS`, 61 *data tests*, 1 *unit test*), exportación `gold_parquet/*.parquet` sin bloqueos, linaje desde `manifest.json` y doble barrera **RLS** (veguerías) + **CLS** (`ops_finance` exige `metrics:finance`).
+- **Servidor MCP Remoto y *Stateless* (`2026-07-28`):** `POST /mcp` sin `Mcp-Session-Id` balanceado en `round_robin` sobre 2 réplicas (`mcp-1`/`mcp-2`), OAuth 2.1 RS256 JWKS + descubrimiento RFC 9728, validación de audiencia RFC 8707 y caché `ETag`/`304 Not Modified`.
+- **Agente `LangGraph` + Verificador + Sandbox AST + UI Trilingüe (`ca`/`es`/`en`):** rutas `GOVERNED_METRIC`, `SANDBOX_EXPLORATORY` (exige `sql:sandbox`, AST `sqlglot` `SELECT`-only, DuckDB `READ_ONLY` sin acceso externo, timeout `2 s`) y `ABSTAINED`.
+- **Router LLM Multi-Proveedor y Observabilidad OpenTelemetry GenAI:** soporte para `InferaGate`, `gemini-3.8-flash`, `BSC-LT/ALIA-40b-fc-2606`, `Ollama` (`salamandra-7b-instruct:q4_k_m`) y `deterministic-stub`, con `traceparent` W3C, exportador OTLP/HTTP JSON, expurgado PII/credenciales y métricas Prometheus (`/metrics`).
+- **Producción Endurecida (`1.920 / 2.252 MiB` RAM, cero puertos públicos):** despliegue por digest SHA-256 en `/opt/pregunta-dades` (VPS compartida Hetzner), `read_only: true`, `cap_drop: ALL`, `cloudflared` saliente hacia `https://pregunta-dades.jasato.com`, Terraform (`create_hetzner_server = false` por defecto) y scripts de rollout/rollback/backup cifrado.
+
+---
+
+## Documentación Técnica
+
+| Documento | Contenido |
+| :--- | :--- |
+| [`docs/architecture.md`](docs/architecture.md) | Diagramas C4 (Contexto, Contenedores, Componentes), tabla FinOps/RAM y modelo de amenazas STRIDE |
+| [`docs/mcp-2026-07-28.md`](docs/mcp-2026-07-28.md) | Especificación de conformidad MCP *stateless*, cabeceras, caché `ETag`/`304` y OAuth 2.1 RFC 9728 |
+| [`docs/eval-report.md`](docs/eval-report.md) | Informe empírico reproducible del Golden Set de 300 preguntas (IC 95 %, McNemar, pares `ca`/`es`, FinOps) |
+| [`docs/runbook.md`](docs/runbook.md) | Operación en Hetzner + Cloudflare, despliegue por digest, rollback atómico, backups cifrados y rotación de claves |
+| [`docs/walkthrough.md`](docs/walkthrough.md) | Walkthrough final de cierre de proyecto (Fases 0–6) y checklist de activación remota |
+| [`docs/adr/`](docs/adr/) | Decisiones arquitectónicas: [`ADR-0001`](docs/adr/ADR-0001-semantic-layer-cube-dbt-vs-metricflow.md), [`ADR-0002`](docs/adr/ADR-0002-mcp-2026-07-28-stateless-vs-sse-sessions.md), [`ADR-0003`](docs/adr/ADR-0003-semantic-layer-sandbox-ast-vs-free-text-to-sql.md), [`ADR-0004`](docs/adr/ADR-0004-docker-compose-cloudflare-tunnel-vs-k3s.md) |
+| [`docs/blog/text-to-sql-sin-alucinar-metricas.md`](docs/blog/text-to-sql-sin-alucinar-metricas.md) | Post técnico de lanzamiento con las cifras y hallazgos empíricos reales |
+| [`infra/terraform/README.md`](infra/terraform/README.md) | IaC Terraform para Cloudflare Tunnel, DNS CNAME, Cloudflare Access y firewall/VPS opcional en Hetzner |
 
 ---
 
 ## Inicio Rápido
 
-### 1. Verificación determinista en local (`uv`)
+### 1. Verificación Completa en Local (`uv`)
 
 ```bash
-make install      # Sincroniza entorno Python 3.12 + grupo dbt con uv.lock
-make eval         # Ejecuta benchmark de 300 preguntas (ca/es/en), gates CI y genera docs/eval-report.md
-make check        # dbt-build (62 tests) + ruff + mypy --strict + import-linter + pytest (>=90% cov) + eval + prod-check
+make install        # Sincroniza entorno Python 3.12 + grupo dbt con uv.lock
+make eval           # Benchmark de 300 preguntas (ca/es/en), gates CI y regeneración de docs/eval-report.md
+make check          # dbt-build + ruff + mypy --strict + import-linter + pytest (>=90% cov) + eval + prod-check
+make backup-verify  # Simulacro de backup cifrado AES-256 + verificación SHA-256 de restauración
 ```
 
-Consultas gobernadas y emisión de tokens locales desde CLI por rol RBAC (`public_analyst`, `barcelona_operator`, `girona_operator`, `ops_admin`):
+Consultas gobernadas desde CLI por rol RBAC (`public_analyst`, `barcelona_operator`, `girona_operator`, `ops_admin`):
 
 ```bash
 uv run pregunta-dades list-metrics --role public_analyst --locale ca
 uv run pregunta-dades query-metric punctuality_rate_pct -d line_id --role barcelona_operator
 uv run pregunta-dades explain-lineage punctuality_rate_pct --locale es
 uv run pregunta-dades ask "Quina línia de Rodalies té més minuts de retard atribuïbles a la pluja?" --role public_analyst
-uv run pregunta-dades mint-token --role barcelona_operator
+uv run pregunta-dades eval --enforce-gates
 ```
 
-### 2. Stack completo Multi-Réplica en Docker Compose (entorno local)
+### 2. Entorno Local Docker Multi-Réplica (`127.0.0.1:18084`)
 
 ```bash
-make local-up     # Construye marts Gold y levanta Cube Core + mcp-1 + mcp-2 + Caddy round-robin
-make local-check  # Verifica /health y /ready en http://127.0.0.1:18084
-make local-down   # Detiene contenedores preservando el volumen pd_warehouse
+make local-up       # Construye marts Gold y levanta Cube Core + mcp-1 + mcp-2 + Caddy round-robin
+make local-check    # Verifica /health y /ready en http://127.0.0.1:18084
+make local-down     # Detiene contenedores preservando el volumen pd_warehouse
 ```
 
-Endpoints locales (*loopback* `127.0.0.1`):
-- **MCP `2026-07-28` Stateless**: `POST http://127.0.0.1:18084/mcp`
-- **OAuth 2.1 Protected Resource Metadata (RFC 9728)**: `http://127.0.0.1:18084/.well-known/oauth-protected-resource`
-- **Portal de estado trilingüe (`ca` / `es` / `en`)**: `http://127.0.0.1:18084/?lang=ca`
-- **Readiness / Liveness**: `http://127.0.0.1:18084/ready` · `http://127.0.0.1:18084/health`
-- **Métricas Prometheus**: `http://127.0.0.1:18084/metrics`
-- **OpenAPI Docs**: `http://127.0.0.1:18084/docs`
+- **UI Web Trilingüe:** `http://127.0.0.1:18084/?lang=ca`
+- **MCP `2026-07-28` Stateless:** `POST http://127.0.0.1:18084/mcp`
+- **OAuth 2.1 RFC 9728 Metadata:** `http://127.0.0.1:18084/.well-known/oauth-protected-resource`
+- **Métricas Prometheus & OpenAPI:** `http://127.0.0.1:18084/metrics` · `http://127.0.0.1:18084/docs`
+
+### 3. Despliegue a Producción (`https://pregunta-dades.jasato.com`)
+
+Sigue [`docs/runbook.md`](docs/runbook.md) e [`infra/terraform/README.md`](infra/terraform/README.md) para aprovisionar el túnel Cloudflare, rellenar `/opt/pregunta-dades/.env.prod` (`0600`) y activar `.github/workflows/deploy.yml` mediante un tag `v*.*.*` o `workflow_dispatch`.

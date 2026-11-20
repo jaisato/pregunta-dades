@@ -20,7 +20,7 @@ x-prod-hardening: &prod-hardening
 
 services:
   warehouse-init:
-    image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:?IMAGE_TAG digest or tag is required}
+    image: ${IMAGE_REF:?IMAGE_REF pinned by digest or tag is required}
     restart: "no"
     security_opt:
       - no-new-privileges:true
@@ -42,7 +42,7 @@ services:
 
   app:
     <<: *prod-hardening
-    image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:?IMAGE_TAG digest or tag is required}
+    image: ${IMAGE_REF:?IMAGE_REF pinned by digest or tag is required}
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid,nodev
@@ -64,7 +64,7 @@ services:
 
   app-replica:
     <<: *prod-hardening
-    image: ghcr.io/jaisato/pregunta-dades:${IMAGE_TAG:?IMAGE_TAG digest or tag is required}
+    image: ${IMAGE_REF:?IMAGE_REF pinned by digest or tag is required}
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid,nodev

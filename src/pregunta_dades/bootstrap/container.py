@@ -25,7 +25,7 @@ from pregunta_dades.application.semantic import SemanticQueryService
 from pregunta_dades.bootstrap.settings import Settings
 from pregunta_dades.entrypoints.http.app import build_http_app
 
-CURRENT_PHASE = "phase-5-evals-benchmark"
+CURRENT_PHASE = "phase-6-production-ready"
 
 
 def _resolve_catalog_path(configured: Path) -> Path:

@@ -94,6 +94,10 @@ jobs:
     environment:
       name: production
       url: https://pregunta-dades.jasato.com
+    # `secrets` is not allowed in a step `if:`; job env lets the optional Cloudflare Access check gate on it.
+    env:
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v4
 
@@ -137,10 +141,7 @@ jobs:
              /opt/pregunta-dades/scripts/deploy_prod.sh --image-ref '${IMAGE_REF}'"
 
       - name: External HTTPS verification via Cloudflare Zero Trust Service Token
-        if: ${{ secrets.CF_ACCESS_CLIENT_ID != '' && secrets.CF_ACCESS_CLIENT_SECRET != '' }}
-        env:
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        if: ${{ env.CF_ACCESS_CLIENT_ID != '' && env.CF_ACCESS_CLIENT_SECRET != '' }}
         run: |
           curl -fsS \
             -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \

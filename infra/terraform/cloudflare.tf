@@ -58,12 +58,12 @@ resource "cloudflare_zero_trust_access_service_token" "ci_and_mcp" {
 }
 
 resource "cloudflare_zero_trust_access_application" "pregunta_dades" {
-  zone_id                   = var.cloudflare_zone_id
-  name                      = "Pregunta-li a les dades (${var.environment})"
-  domain                    = local.fqdn
-  type                      = "self_hosted"
-  session_duration          = var.access_session_duration
-  auto_redirect_to_identity = false
+  zone_id                    = var.cloudflare_zone_id
+  name                       = "Pregunta-li a les dades (${var.environment})"
+  domain                     = local.fqdn
+  type                       = "self_hosted"
+  session_duration           = var.access_session_duration
+  auto_redirect_to_identity  = false
   http_only_cookie_attribute = true
   same_site_cookie_attribute = "lax"
 }
